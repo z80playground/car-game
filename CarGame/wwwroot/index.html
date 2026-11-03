@@ -11,7 +11,7 @@
   #score .blue { color: #4d8dff; }
   #score .red { color: #ff5a5a; }
   #score .sep { color: #8b949e; }
-  canvas { width: min(96vw, calc((100vh - 150px) * 16 / 9)); aspect-ratio: 16 / 9; border-radius: 6px; box-shadow: 0 0 30px #0008; }
+  canvas { width: min(96vw, calc((100vh - 150px - var(--pad, 0px)) * 16 / 9)); aspect-ratio: 16 / 9; border-radius: 6px; box-shadow: 0 0 30px #0008; }
   #modeBar { font-size: 15px; color: #c9d1d9; }
   #modeBar select { background: #21262d; color: #fff; border: 1px solid #4d8dff; border-radius: 5px; padding: 4px 10px; font: inherit; }
   #menu { position: fixed; inset: 0; z-index: 10; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px;
@@ -48,6 +48,21 @@
   #tune select, #tune button { background: #21262d; color: #fff; border: 1px solid #30363d; border-radius: 5px; padding: 3px 8px; font: inherit; }
 #logo .tp { display: inline-block; will-change: transform; }
   #logo .l2row { display: flex; align-items: flex-end; gap: 10px; }
+  /* on-screen buttons for touchscreens */
+  #touch { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; display: none; justify-content: space-between; align-items: flex-end; padding: 6px 10px calc(8px + env(safe-area-inset-bottom)); box-sizing: border-box; pointer-events: none; }
+  body.touchOn #touch { display: flex; }
+  body.touchOn { --pad: 118px; padding-bottom: var(--pad); box-sizing: border-box; }
+  body.menuOpen #touch { display: none; }
+  .tpad { display: flex; gap: 8px; align-items: flex-end; pointer-events: auto; }
+  .tpad.hidden { display: none; }
+  .tpad button { width: clamp(64px, 17vw, 110px); height: clamp(64px, 17vw, 100px); border-radius: 18px; border: 3px solid; font: 800 34px "Segoe UI", Arial, sans-serif; color: #fff; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; cursor: pointer; }
+  .tpad.blue button { background: rgba(37, 99, 235, 0.55); border-color: #4d8dff; }
+  .tpad.red button { background: rgba(220, 38, 38, 0.55); border-color: #ff5a5a; }
+  .tpad button.on { filter: brightness(1.6); transform: scale(0.95); }
+  .tpad button.hammer { display: none; font-size: 28px; }
+  body.hammerRound .tpad button.hammer { display: block; }
+  #touchToggle { margin-top: 4px; background: #21262d; color: #c9d1d9; border: 1px solid #30363d; border-radius: 8px; padding: 6px 14px; font: 600 14px "Segoe UI", Arial, sans-serif; cursor: pointer; }
+  @media (max-width: 520px) { #menuBtns { grid-template-columns: 1fr; } }
   #ver { font: 700 clamp(14px, 1.8vw, 20px)/1 "Segoe UI", Arial, sans-serif; color: #ffd23f; text-shadow: 0 2px 4px #000a; padding-bottom: 6px; user-select: none; }
 </style>
 </head>
@@ -85,8 +100,21 @@
       <button type="button" class="hard" data-mode="ai-hard">Play the Computer<small>hard</small></button>
     </div>
     <div id="menuHint">First to 5 points wins</div>
+    <button id="touchToggle" type="button">Touch buttons: off</button>
   </div>
   <canvas id="c" width="1280" height="720"></canvas>
+  <div id="touch">
+    <div class="tpad blue" id="padBlue">
+      <button type="button" data-key="KeyZ" aria-label="Blue left">&#9664;</button>
+      <button type="button" data-key="KeyX" aria-label="Blue right">&#9654;</button>
+      <button type="button" class="hammer" data-key="KeyC" aria-label="Blue hammer">&#128296;</button>
+    </div>
+    <div class="tpad red" id="padRed">
+      <button type="button" class="hammer" data-key="Slash" aria-label="Red hammer">&#128296;</button>
+      <button type="button" data-key="Comma" aria-label="Red left">&#9664;</button>
+      <button type="button" data-key="Period" aria-label="Red right">&#9654;</button>
+    </div>
+  </div>
   <div id="help"><span style="color:#4d8dff">Blue</span>: <b>Z</b> anti-clockwise, <b>X</b> clockwise &nbsp;|&nbsp; <span id="helpRed"><span style="color:#ff5a5a">Red</span>: <b>,</b> anti-clockwise, <b>.</b> clockwise</span></div>
   <div id="tune">
     <span class="title">Tune-up</span>
@@ -94,6 +122,7 @@
     <label title="Axle springiness. 1 = rigid axles; lower = softer, the car squashes on landing">Suspension <input type="range" id="tSusp" min="0" max="1" step="0.01"><output id="oSusp"></output></label>
     <label>Volume <input type="range" id="tVolume" min="0" max="1" step="0.01"><output id="oVolume"></output></label>
     <button id="tMute" type="button" title="Mute or unmute (U)">Sound on</button>
+    <button id="tTouch" type="button" title="Show on-screen buttons for touchscreens">Touch buttons: off</button>
     <button id="tReset" type="button">Reset</button>
     <label>Level <span id="levelName">-</span></label>
     <label>Next <select id="nextLevel"><option value="">Random</option></select></label>
@@ -101,7 +130,7 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
 <script>
-const VERSION = 10;                                 // bump by one with every change to the game
+const VERSION = 11;                                 // bump by one with every change to the game
 document.getElementById('ver').textContent = 'v' + VERSION;
 const { Engine, Bodies, Body, Composite, Constraint, Events } = Matter;
 
@@ -2023,6 +2052,31 @@ const GAME_KEYS = new Set(['KeyZ', 'KeyX', 'Comma', 'Period', 'KeyC', 'Slash']);
 addEventListener('keydown', e => { if (GAME_KEYS.has(e.code)) { keys.add(e.code); e.preventDefault(); } });
 addEventListener('keyup', e => keys.delete(e.code));
 addEventListener('blur', () => keys.clear());
+
+/* ---------- on-screen buttons for touchscreens, iPads and phones: each player has a left and a right button (and a hammer button in the hammer round) ---------- */
+let touchOn = false;
+try { const sv = localStorage.getItem('carGameTouch'); touchOn = sv === null ? !!(window.matchMedia && matchMedia('(pointer: coarse)').matches) : sv === '1'; } catch (e) { touchOn = !!(window.matchMedia && matchMedia('(pointer: coarse)').matches); }
+for (const b of document.querySelectorAll('#touch button')) {
+  const code = b.dataset.key;
+  const up = () => { keys.delete(code); b.classList.remove('on'); };
+  b.addEventListener('pointerdown', e => { e.preventDefault(); sfx.ensure(); try { b.setPointerCapture(e.pointerId); } catch (err) { } keys.add(code); b.classList.add('on'); });
+  b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up); b.addEventListener('lostpointercapture', up);
+  b.addEventListener('contextmenu', e => e.preventDefault());
+}
+function updateTouchUi() {
+  document.body.classList.toggle('touchOn', touchOn);
+  document.body.classList.toggle('menuOpen', menuOn);
+  document.body.classList.toggle('hammerRound', !!roundMod && roundMod.id === 'hammer');
+  document.getElementById('padRed').classList.toggle('hidden', aiIds.has('red'));                  // the computer has no buttons
+  const label = 'Touch buttons: ' + (touchOn ? 'on' : 'off');
+  document.getElementById('touchToggle').textContent = label; document.getElementById('tTouch').textContent = label;
+  if (!touchOn) for (const b of document.querySelectorAll('#touch button')) { keys.delete(b.dataset.key); b.classList.remove('on'); }
+}
+function toggleTouch() { touchOn = !touchOn; try { localStorage.setItem('carGameTouch', touchOn ? '1' : '0'); } catch (e) { } updateTouchUi(); }
+document.getElementById('touchToggle').addEventListener('click', toggleTouch);
+document.getElementById('tTouch').addEventListener('click', e => { toggleTouch(); e.target.blur(); });
+setInterval(updateTouchUi, 200);
+updateTouchUi();
 
 /* ---------- camera ---------- */
 // The view is a 16:9 window onto the 1280x720 world. It never shows more than the whole world.
