@@ -130,7 +130,7 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
 <script>
-const VERSION = 12;                                 // bump by one with every change to the game
+const VERSION = 13;                                 // bump by one with every change to the game
 document.getElementById('ver').textContent = 'v' + VERSION;
 const { Engine, Bodies, Body, Composite, Constraint, Events } = Matter;
 
@@ -1981,7 +1981,7 @@ addEventListener('keyup', e => keys.delete(e.code));
 addEventListener('blur', () => keys.clear());
 
 /* ---------- on-screen buttons for touchscreens, iPads and phones: each player has a left and a right button (and a hammer button in the hammer round) ---------- */
-let touchOn = false;
+let touchOn = false, touchWasOn = false;
 try { const sv = localStorage.getItem('carGameTouch'); touchOn = sv === null ? !!(window.matchMedia && matchMedia('(pointer: coarse)').matches) : sv === '1'; } catch (e) { touchOn = !!(window.matchMedia && matchMedia('(pointer: coarse)').matches); }
 for (const b of document.querySelectorAll('#touch button')) {
   const code = b.dataset.key;
@@ -1997,7 +1997,8 @@ function updateTouchUi() {
   document.getElementById('padRed').classList.toggle('hidden', aiIds.has('red'));                  // the computer has no buttons
   const label = 'Touch buttons: ' + (touchOn ? 'on' : 'off');
   document.getElementById('touchToggle').textContent = label; document.getElementById('tTouch').textContent = label;
-  if (!touchOn) for (const b of document.querySelectorAll('#touch button')) { keys.delete(b.dataset.key); b.classList.remove('on'); }
+  if (!touchOn && touchWasOn) for (const b of document.querySelectorAll('#touch button')) { if (b.classList.contains('on')) keys.delete(b.dataset.key); b.classList.remove('on'); }   // only release keys a button is holding, never the real keyboard's
+  touchWasOn = touchOn;
 }
 function toggleTouch() { touchOn = !touchOn; try { localStorage.setItem('carGameTouch', touchOn ? '1' : '0'); } catch (e) { } updateTouchUi(); }
 document.getElementById('touchToggle').addEventListener('click', toggleTouch);
