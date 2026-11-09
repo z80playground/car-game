@@ -130,7 +130,7 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
 <script>
-const VERSION = 19;                                 // bump by one with every change to the game
+const VERSION = 20;                                 // bump by one with every change to the game
 document.getElementById('ver').textContent = 'v' + VERSION;
 const { Engine, Bodies, Body, Composite, Constraint, Events } = Matter;
 
@@ -187,7 +187,7 @@ const ROUND_MODS = [
   { id: 'toot', name: 'PARP PARP! THE CARS KEEP TOOTING FORWARDS' },
   { id: 'achoo', name: 'ACHOO! A GIANT KEEPS SNEEZING' }
 ];
-const WIDE_WX = 60;   // the wide wheelbase (every other round): wheels sit under the ends of the boot and bonnet instead of 44 px from the middle
+const WIDE_WX = 60;   // the wide wheelbase (about once every 4 rounds): wheels sit under the ends of the boot and bonnet instead of 44 px from the middle
 const WHEELIE_REACTION = 0.8;   // how much of the drive torque is pushed back on the chassis (1 = full, wheelies easily; lower = fewer wheelies)
 const GLUE = { pull: 9 };       // glue tyres: how hard a wheel on any surface is pulled into it (x gravity), enough to cling to walls and ceilings
 const FLY = { hover: 0.62, thrust: 1.5, maxSpeed: 11, drag: 0.996, ceiling: 100, level: 0.012, pitch: 0.5 };   // flying cars: share of gravity cancelled, thrust (x gravity) along the nose, top speed (px per step), air drag, soft ceiling (px from the top), how fast the car swings to its pitch, and the nose-up pitch (radians) while a key is held
@@ -223,7 +223,7 @@ const losers = new Map();
 let particles = [], marks = [];
 let waterY = WATER_Y;                                // the water surface; sudden death can raise it
 let sd = null;                                       // sudden death: { kind, start, inset, bodies, bannerUntil }
-let roundNo = 0, nextPickupRound = randInt(3, 5), roundMod = null, wind = null;
+let roundNo = 0, nextWideRound = randInt(3, 5), nextPickupRound = randInt(3, 5), roundMod = null, wind = null;
 let drunk = null, meteorNext = 0, bird = null;
 let lava = false, slime = false, rooAt = 0, roo = null, fun = null, popups = [];   // boiling lava instead of water; the kangaroo (when it arrives and the animal itself); timers for the silly rounds; floating words                    // dizzy drivers: { flipped, next }; meteor shower: when the next rock falls
 let shake = 0;                                       // screen shake amplitude in pixels
@@ -1279,9 +1279,11 @@ function newRound() {
   if (roundMod && roundMod.id === 'wind') { wind = { dir: pick([-1, 1]) }; roundMod.name += wind.dir > 0 ? ' >>>' : ' <<<'; }
   if (roundMod && roundMod.id === 'drunk') drunk = { flipped: false, next: clock + 3000 };
   applyGravity();
+  const wideNow = roundNo >= nextWideRound;                         // the wide wheelbase comes round once every 3 to 5 rounds
+  if (wideNow) nextWideRound = roundNo + randInt(3, 5);
   const opts = {
     scale: roundMod && roundMod.wheelScale || 1, headScale: roundMod && roundMod.headScale || 1, carScale: roundMod && roundMod.carScale || 1,
-    tall: !!roundMod && roundMod.id === 'stilts', hammer: !!roundMod && roundMod.id === 'hammer', wide: roundNo % 2 === 0, square: !!roundMod && roundMod.id === 'square', tractor: !!roundMod && roundMod.id === 'tractor', threeWheel: !!roundMod && roundMod.id === 'three', trailer: roundMod ? ({ caravan: 'caravan', bomb: 'bomb' })[roundMod.id] || null : null
+    tall: !!roundMod && roundMod.id === 'stilts', hammer: !!roundMod && roundMod.id === 'hammer', wide: wideNow, square: !!roundMod && roundMod.id === 'square', tractor: !!roundMod && roundMod.id === 'tractor', threeWheel: !!roundMod && roundMod.id === 'three', trailer: roundMod ? ({ caravan: 'caravan', bomb: 'bomb' })[roundMod.id] || null : null
   };
   trailerLen = opts.trailer ? 180 : 0; spawnK = opts.carScale;
   spawnEndX = opts.threeWheel ? 100 : 62; spawnWheelX = opts.threeWheel ? [84, 0, -84] : opts.tall ? [62, -62] : opts.wide ? [WIDE_WX, -WIDE_WX] : [44, -44];
