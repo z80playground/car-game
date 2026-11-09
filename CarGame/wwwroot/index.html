@@ -130,7 +130,7 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
 <script>
-const VERSION = 14;                                 // bump by one with every change to the game
+const VERSION = 15;                                 // bump by one with every change to the game
 document.getElementById('ver').textContent = 'v' + VERSION;
 const { Engine, Bodies, Body, Composite, Constraint, Events } = Matter;
 
@@ -1285,7 +1285,7 @@ function newRound() {
     if (L.bare || Math.random() < 0.3) addPickups();      // power-ups on about one round in three; the bare circle always has rockets
     if (roundMod && roundMod.id === 'storm') makeSlippery();
     addLevelFx(fxRoll);
-    if (slime) { makeSlippery(0.04); L.extras.push('slimy floor'); }
+    if (slime) { makeSlippery(0.12); L.extras.push('slimy floor'); }
     if (circleGlue && L.id === 'circle') L.extras.push('green sticky tyres');
     if (roundMod && roundMod.id === 'beach') for (let i = 0; i < 4; i++) { const p = addBall(rand(200, W - 200) , -90 - i * 150, rand(62, 78), 'beach'); Body.setVelocity(p.body, { x: rand(-1, 1), y: 0 }); }   // huge beach balls drop in from above
     cars = {
