@@ -130,7 +130,7 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
 <script>
-const VERSION = 16;                                 // bump by one with every change to the game
+const VERSION = 17;                                 // bump by one with every change to the game
 document.getElementById('ver').textContent = 'v' + VERSION;
 const { Engine, Bodies, Body, Composite, Constraint, Events } = Matter;
 
@@ -186,8 +186,8 @@ const ROUND_MODS = [
   { id: 'toot', name: 'PARP PARP! THE CARS KEEP TOOTING FORWARDS' },
   { id: 'achoo', name: 'ACHOO! A GIANT KEEPS SNEEZING' }
 ];
-const WHEELIE_REACTION = 0.65;   // how much of the drive torque is pushed back on the chassis (1 = full, wheelies easily; lower = fewer wheelies)
-const GLUE = { pull: 2.2 };       // glue tyres: how hard a wheel on any surface is pulled into it (x gravity), enough to cling to walls and ceilings
+const WHEELIE_REACTION = 0.8;   // how much of the drive torque is pushed back on the chassis (1 = full, wheelies easily; lower = fewer wheelies)
+const GLUE = { pull: 9 };       // glue tyres: how hard a wheel on any surface is pulled into it (x gravity), enough to cling to walls and ceilings
 const FLY = { hover: 0.62, thrust: 1.5, maxSpeed: 11, drag: 0.996, ceiling: 100, level: 0.012, pitch: 0.5 };   // flying cars: share of gravity cancelled, thrust (x gravity) along the nose, top speed (px per step), air drag, soft ceiling (px from the top), how fast the car swings to its pitch, and the nose-up pitch (radians) while a key is held
 // The rain rounds (things falling from the sky) are only taken 3 times in 10 when they come up, because they get boring quickly.
 const pickMod = () => { for (let i = 0; i < 6; i++) { const m = pick(ROUND_MODS); if (!m.rain || Math.random() < 0.3) return m; } return pick(ROUND_MODS.filter(m => !m.rain)); };
@@ -1288,7 +1288,7 @@ function newRound() {
     addLevelFx(fxRoll);
     if (slime) { makeSlippery(0.12); L.extras.push('slimy floor'); }
     if (circleGlue && L.id === 'circle') L.extras.push('green sticky tyres');
-    if (roundMod && roundMod.id === 'beach') for (let i = 0; i < 4; i++) { const p = addBall(rand(200, W - 200) , -90 - i * 150, rand(62, 78), 'beach'); Body.setVelocity(p.body, { x: rand(-1, 1), y: 0 }); }   // huge beach balls drop in from above
+    if (roundMod && roundMod.id === 'beach') for (let i = 0; i < 4; i++) { const p = addBall(rand(200, W - 200) , -90 - i * 150, rand(62, 78), 'beach', { life: rand(8000, 14000) }); Body.setVelocity(p.body, { x: rand(-1, 1), y: 0 }); }   // huge beach balls drop in from above
     cars = {
       blue: buildCar('blue', L.spawn.blue.P, L.spawn.blue.ang, opts),
       red: buildCar('red', L.spawn.red.P, L.spawn.red.ang, opts)
@@ -1475,7 +1475,7 @@ Events.on(engine, 'beforeUpdate', () => {
     } }
   if (bird && state === 'playing') stepBird(STEP / 1000);
   for (const p of L.props) {                                          // loose balls and rocks: tidy up any that have gone far away or grown old
-    if (!p.gone && (p.body.position.y > H + 300 || p.body.position.x < -300 || p.body.position.x > W + 300 || (p.life && clock - p.born > p.life))) { p.gone = true; Composite.remove(engine.world, p.body); }
+    if (!p.gone && (p.body.position.y > H + 300 || p.body.position.x < -300 || p.body.position.x > W + 300 || (p.life && clock - p.born > p.life))) { p.gone = true; Composite.remove(engine.world, p.body); if (p.kind === 'beach' && p.life && clock - p.born > p.life) { const x = p.body.position.x, y = p.body.position.y; popup(x, y - p.r, 'POP!', '#ff8a3d', 900, 34); spawnDust(x, y, 18, 'gold', { speed: [80, 260], size: [3, 9] }); sfx.pop(x); } }   // a beach ball that has had its time goes pop
   }
   for (const sw of L.seesaws) {                                       // seesaw: damped, and stopped at its tilt limit
     const b = sw.body;
