@@ -130,7 +130,7 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
 <script>
-const VERSION = 15;                                 // bump by one with every change to the game
+const VERSION = 16;                                 // bump by one with every change to the game
 document.getElementById('ver').textContent = 'v' + VERSION;
 const { Engine, Bodies, Body, Composite, Constraint, Events } = Matter;
 
@@ -186,6 +186,7 @@ const ROUND_MODS = [
   { id: 'toot', name: 'PARP PARP! THE CARS KEEP TOOTING FORWARDS' },
   { id: 'achoo', name: 'ACHOO! A GIANT KEEPS SNEEZING' }
 ];
+const WHEELIE_REACTION = 0.65;   // how much of the drive torque is pushed back on the chassis (1 = full, wheelies easily; lower = fewer wheelies)
 const GLUE = { pull: 2.2 };       // glue tyres: how hard a wheel on any surface is pulled into it (x gravity), enough to cling to walls and ceilings
 const FLY = { hover: 0.62, thrust: 1.5, maxSpeed: 11, drag: 0.996, ceiling: 100, level: 0.012, pitch: 0.5 };   // flying cars: share of gravity cancelled, thrust (x gravity) along the nose, top speed (px per step), air drag, soft ceiling (px from the top), how fast the car swings to its pitch, and the nose-up pitch (radians) while a key is held
 // The rain rounds (things falling from the sky) are only taken 3 times in 10 when they come up, because they get boring quickly.
@@ -1534,7 +1535,7 @@ Events.on(engine, 'beforeUpdate', () => {
         if (dir * w.angularVelocity < TUNE.maxSpin * (boosted ? 1.4 : 1)) {
           const t = dir * TUNE.torque * c.throttle * c.torqueMul * (boosted ? 1.8 : 1) * (w.burst ? 0.5 : 1);   // a popped tyre still drives, at half power
           w.torque += t;
-          c.wheelHalves[wi].torque -= t;                       // reaction on the chassis (the half that wheel is on): this is what lifts the nose
+          c.wheelHalves[wi].torque -= t * WHEELIE_REACTION;   // reaction on the chassis (the half that wheel is on): this is what lifts the nose, so only part of it is applied
         }
       }
     } else {
