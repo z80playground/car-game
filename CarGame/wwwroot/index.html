@@ -130,7 +130,7 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
 <script>
-const VERSION = 11;                                 // bump by one with every change to the game
+const VERSION = 12;                                 // bump by one with every change to the game
 document.getElementById('ver').textContent = 'v' + VERSION;
 const { Engine, Bodies, Body, Composite, Constraint, Events } = Matter;
 
@@ -186,14 +186,14 @@ const ROUND_MODS = [
   { id: 'toot', name: 'PARP PARP! THE CARS KEEP TOOTING FORWARDS' },
   { id: 'achoo', name: 'ACHOO! A GIANT KEEPS SNEEZING' }
 ];
-const GLUE = { pull: 9 };       // glue tyres: how hard a wheel on any surface is pulled into it (x gravity), enough to cling to walls and ceilings
+const GLUE = { pull: 2.2 };       // glue tyres: how hard a wheel on any surface is pulled into it (x gravity), enough to cling to walls and ceilings
 const FLY = { hover: 0.62, thrust: 1.5, maxSpeed: 11, drag: 0.996, ceiling: 100, level: 0.012, pitch: 0.5 };   // flying cars: share of gravity cancelled, thrust (x gravity) along the nose, top speed (px per step), air drag, soft ceiling (px from the top), how fast the car swings to its pitch, and the nose-up pitch (radians) while a key is held
 // The rain rounds (things falling from the sky) are only taken 3 times in 10 when they come up, because they get boring quickly.
 const pickMod = () => { for (let i = 0; i < 6; i++) { const m = pick(ROUND_MODS); if (!m.rain || Math.random() < 0.3) return m; } return pick(ROUND_MODS.filter(m => !m.rain)); };
 const WIND_ACCEL = 0.0005;        // gale strength (px per ms squared; gravity is about 0.00135)
 
 const canvas = document.getElementById('c');
-let ctx = canvas.getContext('2d');                    // (let: drawTerrainBites briefly draws the ground onto a second canvas)
+let ctx = canvas.getContext('2d');                   
 
 const CARS = {
   blue: { name: 'Blue', color: '#2f7bff', dark: '#1b4fb5', acw: 'KeyZ',   cw: 'KeyX',   hammer: 'KeyC',   group: -1, dir: 1 },
@@ -1278,7 +1278,7 @@ function newRound() {
   };
   trailerLen = opts.trailer ? 180 : 0; spawnK = opts.carScale;
   spawnEndX = opts.threeWheel ? 100 : 62; spawnWheelX = opts.threeWheel ? [84, 0, -84] : opts.tall ? [62, -62] : [44, -44];
-  const fxRoll = { flag: Math.random() < 0.3, bombs: Math.random() < 0.25, rot: Math.random() < 0.12, mouse: Math.random() < 0.02 };   // level events: a flag to grab, time bombs, a rotting level, a hungry mouse
+  const fxRoll = { flag: Math.random() < 0.3 };   // level events: a flag to grab
   const prevLast = lastLevelId, circleGlue = Math.random() < 0.4;      // on the Circle, two rounds in five have green sticky tyres
   for (let attempt = 0; attempt < (trailerLen || spawnK > 1 || spawnEndX > 62 || opts.scale > 1.5 || opts.hammer ? 30 : 8); attempt++) {   // never start a car inside the ground (a trailer makes that harder, so try more): rebuild the level if it would
     buildLevel(attempt ? L.id : null);
@@ -1643,7 +1643,6 @@ function stepRoo() {                                                 // now and 
 }
 
 /* ---------- level events: a flag to grab, time bombs, a rotting level and a hungry mouse ---------- */
-const isSmall = b => b.bounds.max.x - b.bounds.min.x <= 90 && b.bounds.max.y - b.bounds.min.y <= 90;     // the ground is made of small pieces; only those can be eaten
 function findSpots(count, lift, sep) {                              // places above the ground (or inside a ring) that are clear and away from the starting cars
   const spots = [];
   for (let i = 0; i < 400 && spots.length < count; i++) {
@@ -1656,31 +1655,8 @@ function findSpots(count, lift, sep) {                              // places ab
   }
   return spots;
 }
-function biteSpot() {                                               // a bit of eatable ground, away from the starting cars
-  for (let i = 0; i < 200; i++) {
-    const q = pick(L.samples);
-    if (q.x < 60 || q.x > W - 60 || nearSpawn(q.x, q.y, 150)) continue;
-    if (Matter.Query.region(groundBodies(), { min: { x: q.x - 18, y: q.y - 18 }, max: { x: q.x + 18, y: q.y + 18 } }).some(isSmall)) return q;
-  }
-  return null;
-}
-function eatAt(x, y, r) {                                           // take the ground out of the physics inside a circle (it is cut out of the picture by drawTerrainBites)
-  for (const b of groundBodies()) {
-    if (!b.isStatic || !isSmall(b)) continue;
-    const dx = b.position.x - x, dy = b.position.y - y;
-    if (dx * dx + dy * dy < (r + 8) * (r + 8)) Composite.remove(engine.world, b);
-  }
-}
-function addBite(x, y, r, maxR = r) { if (L.bites.length < 70) L.bites.push({ x, y, r, maxR, eaten: 0 }); eatAt(x, y, r); }
 function addLevelFx(roll) {
   if (roll.flag) { const s = findSpots(1, 55, 0)[0]; if (s) { L.flag = { x: s.x, y: s.y, baseX: s.gx, baseY: s.gy, taken: false }; L.extras.push('flag'); } }
-  if (roll.bombs) {
-    const sp = findSpots(randInt(3, 5), 30, 150);
-    for (const s of sp) { const p = addBall(s.x, s.y, 15, 'emoji', { density: 0.003, rest: 0.25, emoji: '\u{1F4A3}' }); p.bomb = true; }
-    if (sp.length) L.extras.push('time bombs');
-  }
-  if (roll.rot) { L.rotOn = true; L.rotNext = 0; L.extras.push('rotting level'); }
-  if (roll.mouse) { const q = biteSpot(); if (q) { L.mouse = { x: q.x, y: q.y, tx: q.x, ty: q.y, dir: Math.random() < 0.5 ? 1 : -1, bite: 0, start: 0 }; L.extras.push('hungry mouse'); } }
 }
 function flagBonus(c, id, f) {                                     // two bonuses at once (sometimes three)
   const all = ['invincible', 'turbo', 'sticky', 'shield'].sort(() => Math.random() - 0.5), kinds = all.slice(0, Math.random() < 0.3 ? 3 : 2);
@@ -1702,34 +1678,6 @@ function stepLevelFx() {
     const c = cars[id], p = centreOf(c);
     if (Math.hypot(p.x - f.x, p.y - f.y) < 80 * c.carScale || Math.hypot(c.head.position.x - f.x, c.head.position.y - f.y) < 55 * c.carScale) { f.taken = true; flagBonus(c, id, f); break; }
   }
-  for (const p of L.props) {                                        // ticking time bombs: they flash faster and faster, then go off
-    if (!p.bomb || p.gone) continue;
-    if (!p.fuse) { p.fuse = clock + rand(5000, 14000); p.tick = clock; }
-    const left = p.fuse - clock;
-    if (clock >= p.tick) { p.tick = clock + Math.max(120, left / 6); p.flash = clock; sfx.chime('shield', p.body.position.x); }
-    if (left <= 0) {
-      p.gone = true; Composite.remove(engine.world, p.body);
-      const x = p.body.position.x, y = p.body.position.y;
-      sfx.boom(x); blastAt(x, y, 220, 75, 1, 16); addBite(x, y, 42);
-    }
-  }
-  if (L.rotOn) {                                                    // rot: holes appear all over the level and slowly widen
-    if (clock >= L.rotNext) { L.rotNext = clock + rand(1000, 1800); const q = biteSpot(); if (q) L.bites.push({ x: q.x, y: q.y, r: 4, maxR: rand(40, 80), eaten: 0 }); }
-    for (const b of L.bites) if (b.r < b.maxR) { b.r += 7 * dt; if (b.r - b.eaten >= 4) { eatAt(b.x, b.y, b.r); b.eaten = b.r; } }
-  }
-  const m = L.mouse;
-  if (m) {                                                          // the mouse scampers about the ground, nibbling a hole as it goes
-    if (!m.start) m.start = clock + 2000;
-    if (clock >= m.start) {
-      const d = Math.hypot(m.tx - m.x, m.ty - m.y);
-      if (d < 4) {
-        const near = L.samples.filter(q => { const dd = Math.hypot(q.x - m.x, q.y - m.y); return dd > 50 && dd < 140 && q.x > 40 && q.x < W - 40; });
-        const nxt = pick(near.filter(q => (q.x - m.x) * m.dir > 0)) || pick(near);
-        if (nxt) { m.tx = nxt.x; m.ty = nxt.y; if (Math.abs(nxt.x - m.x) > 5) m.dir = Math.sign(nxt.x - m.x); } else m.dir = -m.dir;
-      } else { const k = Math.min(70 * dt, d) / d; m.x += (m.tx - m.x) * k; m.y += (m.ty - m.y) * k; }
-      if (clock >= m.bite) { m.bite = clock + 200; addBite(m.x, m.y + 6, 24); if (Math.random() < 0.12) popup(m.x, m.y - 40, pick(['NOM!', 'CHOMP!', 'MUNCH!']), '#ffd9b0', 800, 22); }
-    }
-  }
 }
 function drawFlag(now) {
   const f = L.flag;
@@ -1748,27 +1696,6 @@ function drawFlag(now) {
   ctx.fillStyle = '#ffd23f'; ctx.font = '16px "Segoe UI Emoji", "Apple Color Emoji", sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('\u2605', tx + 27, ty + 14);
   const a = 0.5 + 0.5 * Math.sin(now / 250); ctx.strokeStyle = 'rgba(255,225,102,' + (0.25 + 0.35 * a) + ')'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(f.x, f.y, 26 + 5 * a, 0, 7); ctx.stroke();   // a glint so it can be found
   ctx.restore();
-}
-function drawMouse() {
-  const m = L.mouse;
-  if (!m || !m.start || clock < m.start) return;
-  ctx.save(); ctx.translate(m.x, m.y - 14); ctx.scale(-m.dir, 1);
-  ctx.rotate(Math.sin(clock / 70) * 0.12);
-  ctx.font = '34px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('\u{1F42D}', 0, 0);
-  ctx.restore();
-}
-const offCanvas = document.createElement('canvas');
-function drawTerrainBites() {                                       // the ground, with a hole cut out wherever it has been eaten or has rotted away
-  if (!L.bites.length) return drawTerrain();
-  if (offCanvas.width !== canvas.width || offCanvas.height !== canvas.height) { offCanvas.width = canvas.width; offCanvas.height = canvas.height; }
-  const oc = offCanvas.getContext('2d'), T = ctx.getTransform(), main = ctx;
-  oc.setTransform(1, 0, 0, 1, 0, 0); oc.clearRect(0, 0, offCanvas.width, offCanvas.height); oc.setTransform(T);
-  ctx = oc;
-  try { drawTerrain(); } finally { ctx = main; }
-  oc.globalCompositeOperation = 'destination-out';
-  for (const b of L.bites) { oc.beginPath(); oc.arc(b.x, b.y, b.r, 0, 7); oc.fill(); }
-  oc.globalCompositeOperation = 'source-over';
-  main.save(); main.setTransform(1, 0, 0, 1, 0, 0); main.drawImage(offCanvas, 0, 0); main.restore();
 }
 function drawLegs(w, r) {                                           // legs instead of wheels: two legs per wheel, the feet going round the rim
   ctx.save(); ctx.translate(w.position.x, w.position.y);
@@ -2566,10 +2493,9 @@ function draw(now) {
   ctx.translate(W / (2 * cam.z) - cam.x, H / (2 * cam.z) - cam.y);
   drawBackground();
   drawMarks(now);
-  drawTerrainBites();
+  drawTerrain();
   drawPickups(now);
   drawFlag(now);
-  drawMouse();
   for (const id in cars) drawTrailer(cars[id]);
   for (const id in cars) drawCar(cars[id]);
   for (const id in cars) drawHammer(cars[id]);
