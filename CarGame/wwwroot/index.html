@@ -130,7 +130,7 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
 <script>
-const VERSION = 13;                                 // bump by one with every change to the game
+const VERSION = 14;                                 // bump by one with every change to the game
 document.getElementById('ver').textContent = 'v' + VERSION;
 const { Engine, Bodies, Body, Composite, Constraint, Events } = Matter;
 
@@ -1531,8 +1531,8 @@ Events.on(engine, 'beforeUpdate', () => {
     } else if (dir !== 0 && state === 'playing') {
       for (const [wi, w] of c.wheels.entries()) {
         const boosted = clock < (c.boostUntil || 0);
-        if (!w.burst && dir * w.angularVelocity < TUNE.maxSpin * (boosted ? 1.4 : 1)) {
-          const t = dir * TUNE.torque * c.throttle * c.torqueMul * (boosted ? 1.8 : 1);
+        if (dir * w.angularVelocity < TUNE.maxSpin * (boosted ? 1.4 : 1)) {
+          const t = dir * TUNE.torque * c.throttle * c.torqueMul * (boosted ? 1.8 : 1) * (w.burst ? 0.5 : 1);   // a popped tyre still drives, at half power
           w.torque += t;
           c.wheelHalves[wi].torque -= t;                       // reaction on the chassis (the half that wheel is on): this is what lifts the nose
         }
@@ -1710,7 +1710,7 @@ function drawLegs(w, r) {                                           // legs inst
   ctx.fillStyle = '#6b7280'; ctx.beginPath(); ctx.arc(0, 0, r * 0.2, 0, 7); ctx.fill();
   ctx.restore();
 }
-function burstTyre(c, w) {                                           // the tyre pops: it shrinks to a flat, floppy rubber ring that no longer drives
+function burstTyre(c, w) {                                           // the tyre pops: it shrinks to a flat, floppy rubber ring that still drives, at half power
   w.burst = true; w.glue = false;
   Body.scale(w, 0.55, 0.55);
   popup(w.position.x, w.position.y - 50, 'POP!', '#ff8a3d', 1000, 34);
