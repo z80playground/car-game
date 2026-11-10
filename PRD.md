@@ -7,7 +7,7 @@ Status: describes the game exactly as built so far (version 1.31 - tuned top spe
 1.1. The game runs in a web browser as a single HTML page (`CarGame/wwwroot/index.html`).
 1.2. The graphics are drawn on an HTML5 `<canvas>` with an internal resolution of 1280 x 720 (16:9). The canvas scales to fit the browser window while keeping its aspect ratio.
 1.3. The game is hosted in a Visual Studio 2026 solution (`car-game.slnx`) containing one ASP.NET Core project (`CarGame`, net10.0). The project only serves static files (`UseDefaultFiles`, `UseStaticFiles`); it has no server-side game logic.
-1.4. The development URL is `http://localhost:5286`.
+1.4. The development URL is `http://localhost:5386`.
 1.5. The 2D physics engine is Matter.js 0.19.0, loaded from the cdnjs CDN. An internet connection is therefore needed to load the page.
 
 ## 2. Players and Controls
