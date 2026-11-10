@@ -130,7 +130,7 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
 <script>
-const VERSION = 22;                                 // bump by one with every change to the game
+const VERSION = 23;                                 // bump by one with every change to the game
 document.getElementById('ver').textContent = 'v' + VERSION;
 const { Engine, Bodies, Body, Composite, Constraint, Events } = Matter;
 
@@ -189,7 +189,7 @@ const ROUND_MODS = [
 ];
 const WIDE_WX = 52;   // the wide wheelbase (about once every 8 rounds): wheels sit under the ends of the boot and bonnet instead of 44 px from the middle
 const WHEELIE_REACTION = 0.8;   // how much of the drive torque is pushed back on the chassis (1 = full, wheelies easily; lower = fewer wheelies)
-const GLUE = { pull: 9 };       // glue tyres: how hard a wheel on any surface is pulled into it (x gravity), enough to cling to walls and ceilings
+const GLUE = { pull: 9, align: 6, damp: 90, reach: 45 };       // glue tyres: how hard a wheel on any surface is pulled into it (x gravity), enough to cling to walls and ceilings
 const FLY = { hover: 0.62, thrust: 1.5, maxSpeed: 11, drag: 0.996, ceiling: 100, level: 0.012, pitch: 0.5 };   // flying cars: share of gravity cancelled, thrust (x gravity) along the nose, top speed (px per step), air drag, soft ceiling (px from the top), how fast the car swings to its pitch, and the nose-up pitch (radians) while a key is held
 // The rain rounds (things falling from the sky) are only taken 3 times in 10 when they come up, because they get boring quickly.
 const FLY_EXTRA = 4;   // flying cars are in the draw this many extra times, so they come up much more often
@@ -1469,6 +1469,12 @@ Events.on(engine, 'collisionActive', e => {    // a head still touching somethin
   }
 });
 
+// The nearest bit of terrain to a wheel, if it is within the glue's reach (GLUE.reach px beyond the tyre): a sticky wheel that bounces off is still pulled back.
+function nearestSurface(w) {
+  let best = null, bd = 1e12;
+  for (const q of L.samples) { const dx = q.x - w.position.x, dy = q.y - w.position.y, d = dx * dx + dy * dy; if (d < bd) { bd = d; best = q; } }
+  return best && Math.sqrt(bd) < (w.circleRadius || 22) + GLUE.reach ? best : null;
+}
 // Which cars (and which wheels, on what ground) were touching the terrain on the previous step.
 function scanContacts() {
   const touching = new Set(), wheelGround = new Map(), crumbleHits = new Set(), wheelContact = new Map();
@@ -1617,11 +1623,19 @@ Events.on(engine, 'beforeUpdate', () => {
       for (const w of c.wheels) Body.setAngularVelocity(w, w.angularVelocity * (1 - TUNE.brake));   // idle rolling resistance (0 = free-rolling)
     }
     if (c.glue && state === 'playing') {                                // glue tyres: a wheel touching anything is pulled hard into it, so the car clings to walls and ceilings
+      let tx = 0, ty = 0;
       for (const w of c.wheels) {
-        const cp = touchInfo.wheelContact.get(w);
-        if (!cp || w.burst) continue;
+        if (w.burst) continue;
+        const cp = touchInfo.wheelContact.get(w) || nearestSurface(w);     // a wheel that has bounced a little off the surface is still pulled back to it
+        if (!cp) continue;
         const dx = cp.x - w.position.x, dy = cp.y - w.position.y, d = Math.hypot(dx, dy) || 1, f = engine.gravity.scale * GLUE.pull;
         Body.applyForce(w, w.position, { x: w.mass * f * dx / d, y: w.mass * f * dy / d });
+        tx += dx / d; ty += dy / d;
+      }
+      if ((tx || ty) && !c.segs) {                                       // and the car's underside is turned to face the surface it is stuck to, so it stays the right way round all the way up a wall and over the top
+        const a = c.body.angle, dwx = -Math.sin(a), dwy = Math.cos(a), m = Math.hypot(tx, ty) || 1;
+        const err = Math.atan2(dwx * ty / m - dwy * tx / m, dwx * tx / m + dwy * ty / m);
+        c.body.torque += GLUE.align * err - GLUE.damp * c.body.angularVelocity;
       }
     }
     if (lava) for (const w of c.wheels) if (!w.burst && w.bounds.max.y > waterY) burstTyre(c, w);   // a tyre that touches lava goes bang
