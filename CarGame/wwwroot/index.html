@@ -130,7 +130,7 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
 <script>
-const VERSION = 20;                                 // bump by one with every change to the game
+const VERSION = 21;                                 // bump by one with every change to the game
 document.getElementById('ver').textContent = 'v' + VERSION;
 const { Engine, Bodies, Body, Composite, Constraint, Events } = Matter;
 
@@ -171,7 +171,7 @@ const ROUND_MODS = [
   { id: 'stilts', name: 'GIGANTIC WHEELS ON TALL SUSPENSION!', wheelScale: 2.2 },
   { id: 'wings', name: 'WINGS! HOLD A KEY IN THE AIR TO FLAP' },
   { id: 'bird', name: 'ANGRY BIRD ON THE LOOSE!' },
-  { id: 'hammer', name: 'HAMMER TIME!  Blue: C   Red: /' },
+  { id: 'hammer', name: 'HAMMER TIME! THE HAMMERS SWING BY THEMSELVES' },
   { id: 'fly', name: 'FLYING CARS! HOLD A KEY TO FLY THE WAY YOU ARE POINTING' },
   { id: 'glue', name: 'GLUE TYRES! STICK TO ANYTHING' },
   { id: 'tractor', name: 'TRACTORS! HUGE BACK WHEELS, HARD TO TIP OVER' },
@@ -187,12 +187,14 @@ const ROUND_MODS = [
   { id: 'toot', name: 'PARP PARP! THE CARS KEEP TOOTING FORWARDS' },
   { id: 'achoo', name: 'ACHOO! A GIANT KEEPS SNEEZING' }
 ];
-const WIDE_WX = 60;   // the wide wheelbase (about once every 4 rounds): wheels sit under the ends of the boot and bonnet instead of 44 px from the middle
+const WIDE_WX = 52;   // the wide wheelbase (about once every 8 rounds): wheels sit under the ends of the boot and bonnet instead of 44 px from the middle
 const WHEELIE_REACTION = 0.8;   // how much of the drive torque is pushed back on the chassis (1 = full, wheelies easily; lower = fewer wheelies)
 const GLUE = { pull: 9 };       // glue tyres: how hard a wheel on any surface is pulled into it (x gravity), enough to cling to walls and ceilings
 const FLY = { hover: 0.62, thrust: 1.5, maxSpeed: 11, drag: 0.996, ceiling: 100, level: 0.012, pitch: 0.5 };   // flying cars: share of gravity cancelled, thrust (x gravity) along the nose, top speed (px per step), air drag, soft ceiling (px from the top), how fast the car swings to its pitch, and the nose-up pitch (radians) while a key is held
 // The rain rounds (things falling from the sky) are only taken 3 times in 10 when they come up, because they get boring quickly.
-const pickMod = () => { for (let i = 0; i < 6; i++) { const m = pick(ROUND_MODS); if (!m.rain || Math.random() < 0.3) return m; } return pick(ROUND_MODS.filter(m => !m.rain)); };
+const FLY_EXTRA = 4;   // flying cars are in the draw this many extra times, so they come up much more often
+const MOD_POOL = [...ROUND_MODS, ...Array.from({ length: FLY_EXTRA }, () => ROUND_MODS.find(m => m.id === 'fly'))];
+const pickMod = () => { for (let i = 0; i < 6; i++) { const m = pick(MOD_POOL); if (!m.rain || Math.random() < 0.3) return m; } return pick(MOD_POOL.filter(m => !m.rain)); };
 const WIND_ACCEL = 0.0005;        // gale strength (px per ms squared; gravity is about 0.00135)
 
 const canvas = document.getElementById('c');
@@ -223,7 +225,7 @@ const losers = new Map();
 let particles = [], marks = [];
 let waterY = WATER_Y;                                // the water surface; sudden death can raise it
 let sd = null;                                       // sudden death: { kind, start, inset, bodies, bannerUntil }
-let roundNo = 0, nextWideRound = randInt(3, 5), nextPickupRound = randInt(3, 5), roundMod = null, wind = null;
+let roundNo = 0, nextWideRound = randInt(6, 10), nextPickupRound = randInt(3, 5), roundMod = null, wind = null;
 let drunk = null, meteorNext = 0, bird = null;
 let lava = false, slime = false, rooAt = 0, roo = null, fun = null, popups = [];   // boiling lava instead of water; the kangaroo (when it arrives and the animal itself); timers for the silly rounds; floating words                    // dizzy drivers: { flipped, next }; meteor shower: when the next rock falls
 let shake = 0;                                       // screen shake amplitude in pixels
@@ -243,6 +245,7 @@ let lastImpact = 0;                                  // fastest wheel landing si
 const sfx = (() => {
   let ac = null, master = null, muffler = null, noiseBuf = null, muted = false, volume = 0.6;
   const engineNodes = {}, loops = {};
+  let musicNext = 0, musicStep = 0;                                            // the disco music scheduler: when the next sixteenth note is due, and which one it is
   try { const sv = JSON.parse(localStorage.getItem('carGameSound') || '{}'); if (typeof sv.volume === 'number') volume = sv.volume; if (sv.muted) muted = true; } catch (e) { }
   const pan = x => Math.max(-0.8, Math.min(0.8, (x - W / 2) / (W / 2)));       // sounds come from where they happen on screen
   function ensure() {                                                          // browsers only allow audio after a key press or click
@@ -319,6 +322,31 @@ const sfx = (() => {
     siren() { for (let i = 0; i < 6; i++) tone(i % 2 ? 560 : 780, 0.2, { type: 'square', gain: 0.1, delay: i * 0.22 }); },
     rumble(x) { noise(0.8, { gain: 0.35, from: 260, to: 120, at: x }); },
     crash(x) { noise(0.5, { gain: 0.5, from: 1200, to: 150, at: x }); tone(70, 0.4, { to: 35, gain: 0.35, at: x }); },
+    bonk(x) { tone(220, 0.25, { type: 'triangle', to: 70, gain: 0.45, at: x }); noise(0.2, { gain: 0.35, from: 900, to: 150, at: x }); for (let i = 0; i < 3; i++) tone(1500 - i * 250, 0.1, { type: 'sine', gain: 0.1, delay: 0.1 + i * 0.09, at: x }); },   // a cartoon bonk and a few tweets
+    smash(x) {                                                                 // a piano hitting the ground: a crash and a jangle of wrong notes
+      noise(0.7, { gain: 0.7, from: 2500, to: 150, at: x }); tone(80, 0.5, { to: 30, gain: 0.5, at: x });
+      [262, 277, 370, 415, 466, 523].forEach((f, i) => tone(f, 0.45, { type: 'triangle', to: f * 0.8, gain: 0.12, delay: i * 0.012, at: x }));
+    },
+    // ---- the disco round's music: a four-on-the-floor beat, an octave bass, offbeat chord stabs and a little lead, in A minor, looping every four bars
+    music(kind) {
+      if (!ac || muted || kind !== 'disco') { musicNext = 0; return; }
+      const now = ac.currentTime;
+      if (!musicNext || musicNext < now - 0.4) { musicNext = now + 0.05; musicStep = 0; }
+      const S = 60 / 118 / 4;                                                  // a sixteenth note at 118 beats a minute
+      while (musicNext < now + 0.25) {
+        const i = musicStep % 16, bar = Math.floor(musicStep / 16) % 4, d = musicNext - now;
+        const root = [0, -4, -2, -5][bar], f = (semi, oct = 1) => 55 * Math.pow(2, semi / 12) * oct;   // A, F, G, E
+        if (i % 4 === 0) { tone(130, 0.16, { to: 42, gain: 0.5, delay: d }); }                         // kick on every beat
+        if (i === 4 || i === 12) noise(0.14, { gain: 0.22, from: 1800, type: 'bandpass', q: 0.8, delay: d });   // clap
+        if (i % 4 === 2) noise(0.14, { gain: 0.1, from: 7500, type: 'highpass', delay: d });            // open hi-hat on the offbeat
+        else if (i % 2 === 0) noise(0.04, { gain: 0.05, from: 8000, type: 'highpass', delay: d });
+        if (i % 2 === 0) tone(f(root, i % 4 === 2 ? 2 : 1), 0.12, { type: 'triangle', gain: 0.26, delay: d });   // octave bass
+        if (i % 4 === 2) for (const m of [0, 3, 7]) tone(f(root + m, 8), 0.12, { type: 'sawtooth', gain: 0.035, delay: d });   // minor chord stab
+        const lead = [0, -1, 2, -1, 4, 3, 2, -1, 0, -1, 5, -1, 4, 2, 0, -1][i];
+        if (lead >= 0) tone(440 * Math.pow(2, [0, 3, 5, 7, 10, 12, 15][lead] / 12), 0.16, { type: 'square', gain: 0.03, delay: d });
+        musicNext += S; musicStep = (musicStep + 1) % 64;
+      }
+    },
     // ---- continuous sounds, steered every frame
     engines(cars, state) {                                                     // each car has its own engine note, panned to its side
       if (!ac) return;
@@ -706,6 +734,7 @@ const BALL_COLOURS = ['#ff4d6d', '#ffd23f', '#3fb6ff', '#7bd957', '#ff9f1a', '#c
 function addBall(x, y, r, kind = 'ball', o = {}) {
   const body = Bodies.circle(x, y, r, { friction: 0.05, frictionStatic: 0.05, restitution: o.rest !== undefined ? o.rest : kind === 'rock' ? 0.2 : 0.85, density: o.density || (kind === 'rock' ? 0.004 : kind === 'beach' ? 0.0004 : 0.0007), frictionAir: kind === 'rock' ? 0 : 0.002, label: 'prop' });
   body.propKind = kind;
+  if (o.emoji === '\u{1F3B9}') body.isPiano = true;                  // a falling piano: it knocks a driver out, and smashes on the ground
   Composite.add(engine.world, body);
   const p = { type: 'ball', kind, body, r, color: pick(BALL_COLOURS), emoji: o.emoji || null, born: clock, life: o.life || (kind === 'ball' ? rand(12000, 25000) : 0), gone: false };   // the small coloured balls pop after a while too
   L.props.push(p); L.items.push(p);
@@ -929,7 +958,7 @@ const LEVELS = [
       return setSpawns(surfaceSpawn(pts, 110, 330, 0.15, false) || surfaceSpawn(pts, 110, 360, 0.3, false) || surfaceSpawn(pts, 110, 400, 0.5, false),
                        surfaceSpawn(pts, W - 330, W - 110, 0.15, false) || surfaceSpawn(pts, W - 360, W - 110, 0.3, false) || surfaceSpawn(pts, W - 400, W - 110, 0.5, false));
   } },
-  { id: 'sumo', name: 'Sumo Slab', floor: 0, walls: 0, build() {                                         // one small platform over the water: shove the other car off
+  { id: 'sumo', name: 'Sumo Slab', floor: 0, walls: 0, noIslands: true, build() {                                         // one small platform over the water: shove the other car off
       const len = rand(440, 540) * Math.max(1, spawnK * 0.9, trailerLen ? 1.15 : 1), y = rand(380, 450), th = 26, cx = W / 2;
       addSlab(cx, y, len, 0, th);
       const top = slabPts(cx, y - th / 2, len, 0);
@@ -968,6 +997,19 @@ const LEVELS = [
   } }
 ];
 
+// A level with no floor at all (nothing but islands, slabs and water) gets two or three extra islands to land on. Returns how many it made.
+const hasNoGround = () => !L.ringFn && !L.items.some(it => it.type === 'land' || it.type === 'ring');
+function addExtraIslands(min = 2, max = 3) {
+  const want = randInt(min, max); let made = 0;
+  for (let i = 0; i < 250 && made < want; i++) {
+    const rx = rand(55, 105), ry = rand(16, 28), cx = rand(rx + 90, W - rx - 90), cy = rand(190, 520);
+    const ring = Array.from({ length: 16 }, (_, k) => ({ x: cx + Math.cos(k / 16 * Math.PI * 2) * (rx + 14), y: cy + Math.sin(k / 16 * Math.PI * 2) * (ry + 14) }));
+    if (!freeAir(cx, cy) || !ring.every(p => freeAir(p.x, p.y)) || !clearOf(ring, 70) || nearSpawn(cx, cy, 140)) continue;
+    if (L.rotors.some(r => Math.hypot(r.pos.x - cx, r.pos.y - cy) < r.len / 2 + rx + 40)) continue;
+    addBlob({ x: cx, y: cy }, rx, ry, { pw: 0.7 }); made++;
+  }
+  return made;
+}
 function buildLevel(only) {              // only: rebuild this level type (used when a car would have started inside the ground)
   for (let attempt = 0; attempt < 15; attempt++) {
     const choices = LEVELS.filter(l => l.id !== lastLevelId);                 // never the same level type twice in a row
@@ -977,6 +1019,7 @@ function buildLevel(only) {              // only: rebuild this level type (used 
     if (Math.random() < (def.floor || 0)) addFloor(def.floorKind);      // decorations first, so later placement keeps clear of them
     if (Math.random() < (def.walls || 0)) addWalls();
     if (def.build()) {
+      if (!def.bare && !def.noIslands && hasNoGround()) { if (addExtraIslands(2, 3) < 2) continue; L.extras.push('extra islands'); }   // no floor at all: add at least two islands
       if (Math.random() < (def.movers || 0)) addMovers();
       if (Math.random() < (def.crumble || 0)) addCrumbling();
       if (!def.bare) addSurfaces();
@@ -1166,7 +1209,7 @@ function placeHammer(c, dt) {
 }
 function stepHammer(c, id) {
   const h = c.hammer, f = c.facing || c.dir || 1, dt = STEP / 1000;
-  const swing = aiIds.has(id) ? !!c.aiSwing : keys.has(c.def.hammer);
+  const swing = clock >= (c.stunUntil || 0);                                      // the hammers swing by themselves, over and over (a knocked-out driver's hammer rests)
   if (h.phase === 'rest') {                                                      // lean back behind the car; if the car turns round the hammer turns over the top
     const goal = f * HAMMER.rest, d = goal - h.r;
     h.r += Math.sign(d) * Math.min(Math.abs(d), HAMMER.back * dt);
@@ -1176,7 +1219,7 @@ function stepHammer(c, id) {
     if (f * h.r >= HAMMER.reach) { h.r = f * HAMMER.reach; h.phase = 'return'; }
   } else {
     h.r -= f * HAMMER.back * dt;
-    if (f * h.r <= HAMMER.rest) { h.r = f * HAMMER.rest; h.phase = 'rest'; h.cool = clock + 250; }
+    if (f * h.r <= HAMMER.rest) { h.r = f * HAMMER.rest; h.phase = 'rest'; h.cool = clock + 450; }
   }
   placeHammer(c, dt);
 }
@@ -1279,8 +1322,8 @@ function newRound() {
   if (roundMod && roundMod.id === 'wind') { wind = { dir: pick([-1, 1]) }; roundMod.name += wind.dir > 0 ? ' >>>' : ' <<<'; }
   if (roundMod && roundMod.id === 'drunk') drunk = { flipped: false, next: clock + 3000 };
   applyGravity();
-  const wideNow = roundNo >= nextWideRound;                         // the wide wheelbase comes round once every 3 to 5 rounds
-  if (wideNow) nextWideRound = roundNo + randInt(3, 5);
+  const wideNow = roundNo >= nextWideRound;                         // the wide wheelbase comes round once every 6 to 10 rounds
+  if (wideNow) nextWideRound = roundNo + randInt(6, 10);
   const opts = {
     scale: roundMod && roundMod.wheelScale || 1, headScale: roundMod && roundMod.headScale || 1, carScale: roundMod && roundMod.carScale || 1,
     tall: !!roundMod && roundMod.id === 'stilts', hammer: !!roundMod && roundMod.id === 'hammer', wide: wideNow, square: !!roundMod && roundMod.id === 'square', tractor: !!roundMod && roundMod.id === 'tractor', threeWheel: !!roundMod && roundMod.id === 'three', trailer: roundMod ? ({ caravan: 'caravan', bomb: 'bomb' })[roundMod.id] || null : null
@@ -1395,9 +1438,23 @@ function onLanding(pair) {
 }
 
 const softProp = b => b.label === 'prop' && b.propKind !== 'rock';      // a ball bonking a head is harmless; a falling rock is not
+const carOf = b => { for (const id in cars) { const c = cars[id]; if (c.bodies.includes(b.parent) || c.wheels.includes(b)) return c; } return null; };
+const STUN = { ms: 5000, grace: 1500, minSpeed: 2.5, smashSpeed: 3 };   // a piano that lands on a car knocks the driver out for 5 s (then 1.5 s of safety); one that hits the ground at this speed smashes
+function onPiano(pair) {
+  const a = pair.bodyA, b = pair.bodyB, pi = a.isPiano ? a : b.isPiano ? b : null;
+  if (!pi || state !== 'playing') return;
+  const other = pi === a ? b : a, sp = Math.hypot(pi.velocity.x, pi.velocity.y), c = carOf(other);
+  if (c) {
+    if (sp > STUN.minSpeed && clock >= (c.stunUntil || 0) + STUN.grace) {
+      c.stunUntil = clock + STUN.ms;
+      const p = c.head.position; popup(p.x, p.y - 70, 'KNOCKED OUT!', '#ffe066', 1800, 34); sfx.bonk(p.x); shake = Math.max(shake, 10);
+    }
+  } else if (other.label === 'terrain' && sp > STUN.smashSpeed) { const q = L.props.find(r => r.body === pi); if (q && !q.gone) q.smash = true; }   // (removed on the next step, not mid-collision)
+}
 Events.on(engine, 'collisionStart', e => {
   for (const pair of e.pairs) {
     onLanding(pair);
+    onPiano(pair);
     onTrailerHit(pair);
     if (pair.bodyA.isHead && !softProp(pair.bodyB)) headHit(pair.bodyA.owner);
     if (pair.bodyB.isHead && !softProp(pair.bodyA)) headHit(pair.bodyB.owner);
@@ -1483,6 +1540,14 @@ Events.on(engine, 'beforeUpdate', () => {
       Body.setAngularVelocity(c.body, (c.body.angularVelocity - lvl * 0.02) * 0.9);
     } }
   if (bird && state === 'playing') stepBird(STEP / 1000);
+  for (const p of L.props) {                                          // a piano that hit the ground smashes to bits
+    if (!p.smash || p.gone) continue;
+    p.gone = true; Composite.remove(engine.world, p.body);
+    const x = p.body.position.x, y = p.body.position.y;
+    popup(x, y - 40, 'CRASH!', '#ffd9a0', 1000, 38); sfx.smash(x); shake = Math.max(shake, 9);
+    spawnDust(x, y, 22, 'normal', { speed: [100, 320], size: [3, 9] });
+    for (let i = 0; i < 26; i++) { const a = Math.random() * Math.PI * 2, sp = rand(80, 380), life = rand(0.6, 1.3); particles.push({ type: 'spark', x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 160, life, max: life, color: pick(['#ffffff', '#1b1b1b', '#8b5a2b', '#ffffff', '#c9a227']) }); }   // keys, wood and a bit of brass
+  }
   for (const p of L.props) {                                          // loose balls and rocks: tidy up any that have gone far away or grown old
     if (!p.gone && (p.body.position.y > H + 300 || p.body.position.x < -300 || p.body.position.x > W + 300 || (p.life && clock - p.born > p.life))) { p.gone = true; Composite.remove(engine.world, p.body); if ((p.kind === 'beach' || p.kind === 'ball') && p.life && clock - p.born > p.life) { const x = p.body.position.x, y = p.body.position.y; popup(x, y - p.r, 'POP!', '#ff8a3d', 900, 34); spawnDust(x, y, 18, 'gold', { speed: [80, 260], size: [3, 9] }); sfx.pop(x); } }   // a beach ball that has had its time goes pop
   }
@@ -1517,7 +1582,7 @@ Events.on(engine, 'beforeUpdate', () => {
       const tq = -(BEND.k * rel + BEND.limitK * over + BEND.damp * (s2.angularVelocity - s1.angularVelocity));
       s2.torque += tq; s1.torque -= tq;
     }
-    const dir = aiIds.has(id) ? (state === 'playing' ? c.aiDir || 0 : 0) : ((keys.has(c.def.cw) ? 1 : 0) - (keys.has(c.def.acw) ? 1 : 0)) * (controlsFlipped() ? -1 : 1);   // the computer presses no keys: it just chooses a direction
+    const dir = clock < (c.stunUntil || 0) ? 0 : aiIds.has(id) ? (state === 'playing' ? c.aiDir || 0 : 0) : ((keys.has(c.def.cw) ? 1 : 0) - (keys.has(c.def.acw) ? 1 : 0)) * (controlsFlipped() ? -1 : 1);   // the computer presses no keys: it just chooses a direction
     if (dir !== (c.lastDir || 0)) c.throttle = 0;                       // new key press (or direction change): start from zero
     c.lastDir = dir;
     if (!c.trailer) {                                                   // the car faces the way it is going: the driver's input, else the way it is rolling
@@ -2003,7 +2068,7 @@ for (const b of document.querySelectorAll('#touch button')) {
 function updateTouchUi() {
   document.body.classList.toggle('touchOn', touchOn);
   document.body.classList.toggle('menuOpen', menuOn);
-  document.body.classList.toggle('hammerRound', !!roundMod && roundMod.id === 'hammer');
+  document.body.classList.toggle('hammerRound', false);
   document.getElementById('padRed').classList.toggle('hidden', aiIds.has('red'));                  // the computer has no buttons
   const label = 'Touch buttons: ' + (touchOn ? 'on' : 'off');
   document.getElementById('touchToggle').textContent = label; document.getElementById('tTouch').textContent = label;
@@ -2341,6 +2406,16 @@ function drawShield(c) {                                         // shield bubbl
   ctx.fillStyle = 'rgba(120,220,255,0.18)'; ctx.strokeStyle = 'rgba(160,235,255,0.85)'; ctx.lineWidth = 2;
   ctx.beginPath(); ctx.arc(0, c.headY, (HEAD_R * c.headScale + 7) * (1 + 0.06 * Math.sin(clock / 120)), 0, 7); ctx.fill(); ctx.stroke();
 }
+function drawStun(c) {                                               // a knocked-out driver: stars going round and round the head
+  if (clock >= (c.stunUntil || 0)) return;
+  const hp = c.head.position, r = c.headR + 18, n = 4;
+  ctx.save(); ctx.font = '22px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineWidth = 3; ctx.strokeStyle = '#7a5b00';
+  for (let i = 0; i < n; i++) {
+    const a = clock / 200 + i * Math.PI * 2 / n, x = hp.x + Math.cos(a) * r, y = hp.y - c.headR - 4 + Math.sin(a) * r * 0.32;
+    ctx.fillStyle = i % 2 ? '#fff176' : '#ffd23f'; ctx.strokeText('★', x, y); ctx.fillText('★', x, y);
+  }
+  ctx.restore();
+}
 function drawCar(c) {
   if (c.body2) return drawCar3(c);
   const { body, def } = c;
@@ -2509,6 +2584,7 @@ function draw(now) {
   drawFlag(now);
   for (const id in cars) drawTrailer(cars[id]);
   for (const id in cars) drawCar(cars[id]);
+  for (const id in cars) drawStun(cars[id]);
   for (const id in cars) drawHammer(cars[id]);
   drawBird();
   for (const id in cars) drawBomb(cars[id]);
@@ -2618,6 +2694,7 @@ function frame(now, manual) {
     updateBombs(now);
   }
   sfx.engines(cars, state); sfx.ambient(roundMod && roundMod.id, now); sfx.muffle(timeScale);
+  sfx.music(roundMod && roundMod.id === 'disco' && state !== 'ready' ? 'disco' : null);
   if (state !== 'ready') for (const id in cars) {                // a splash as a car goes into the water
     const c = cars[id], wet = c.body.position.y > waterY;
     if (wet && !c.wasWet) sfx.splash(c.body.position.x);
