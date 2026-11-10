@@ -130,7 +130,7 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
 <script>
-const VERSION = 24;                                 // bump by one with every change to the game
+const VERSION = 25;                                 // bump by one with every change to the game
 document.getElementById('ver').textContent = 'v' + VERSION;
 const { Engine, Bodies, Body, Composite, Constraint, Events } = Matter;
 
@@ -990,6 +990,14 @@ const LEVELS = [
       const pts = landProfile(x => base - h1 * hump(x, c1, w1) - h2 * hump(x, c2, w2));
       addLand(pts);
       return hillSpawns(pts, [90, 220], [90, 220]);
+  } },
+  { id: 'lifts', name: 'LIFTS', floor: 1, floorKind: 'flat', walls: 1, noIslands: true, build() {          // a flat floor, side walls and two really big lifts: ride them up to fight on top
+      const land = L.items.find(it => it.type === 'land');
+      if (!land || !setSpawns(surfaceSpawn(land.pts, 90, 230, 0.12, false), surfaceSpawn(land.pts, W - 230, W - 90, 0.12, false))) return false;
+      const floorY = landY(land.pts, W / 2), low = floorY + 6;                                          // a lift at the bottom is level with the floor, so a car just drives on
+      addLift(rand(380, 430), low, floorY - rand(280, 340), rand(290, 330), rand(8, 10), 0.9);          // starts at the bottom
+      addLift(rand(850, 900), low, floorY - rand(280, 340), rand(290, 330), rand(8, 10), 0.4);          // starts at the top, so the two take turns
+      return true;
   } },
   { id: 'chaos', name: 'Total Chaos', floor: 0.5, walls: 0.5, movers: 0.4, crumble: 0.4, build() {          // the surprise level: five to nine pieces of random kinds and sizes dropped in at random, between two start slabs
       if (!setSpawns(startSlab('blue', { y: [200, 460], tilt: 0.3 }), startSlab('red', { y: [200, 460], tilt: 0.3 }))) return false;
@@ -1863,31 +1871,43 @@ function addCrumbling() {
 }
 // Moving platforms: a slab that slides or bobs along a straight path. Like the rotors it is a heavy body that is
 // placed and given its velocity every step, so it carries cars along with it.
-function placeMover(m, time) {
-  const sn = Math.sin(m.w * time + m.phase), v = Math.cos(m.w * time + m.phase) * m.w;
-  Body.setPosition(m.body, { x: m.base.x + m.ax * sn, y: m.base.y + m.ay * sn });
-  Body.setVelocity(m.body, { x: m.ax * v / 60, y: m.ay * v / 60 });
+// Lifts: platforms that ride up and down a shaft, resting a moment at the top and at the bottom. They are heavy bodies placed (and given their
+// velocity) every physics step, so a car riding one is carried with it.
+function liftY(m, time) {
+  const u = (((time / m.T) + m.ph) % 1 + 1) % 1, sm = t => t * t * (3 - 2 * t);
+  const e = u < 0.4 ? sm(u / 0.4) : u < 0.5 ? 1 : u < 0.9 ? 1 - sm((u - 0.5) / 0.4) : 0;      // 0 = at the bottom of the shaft, 1 = at the top
+  return m.low + (m.high - m.low) * e;
 }
-function addMovers() {
+function placeMover(m, time) {
+  const y = liftY(m, time), vy = (liftY(m, time + 0.01) - y) / 0.01 / 60;                       // velocity in px per 16.7 ms
+  Body.setPosition(m.body, { x: m.x, y });
+  Body.setVelocity(m.body, { x: 0, y: vy });
+}
+function addLift(x, low, high, len, T, ph, th = 16) {
+  const body = Bodies.rectangle(x, low, len, th, { ...TERRAIN_PROPS });
+  Body.setMass(body, 1e6); Body.setInertia(body, Infinity);
+  Composite.add(engine.world, body);
+  const m = { body, x, low, high, T, ph, len, th, base: { x, y: (low + high) / 2 } };
+  L.movers.push(m); L.items.push({ type: 'mover', m });
+  for (let t = 0; t <= 1; t += 0.25) L.samples.push(...slabPts(x, low + (high - low) * t, len, 0));   // keeps flags, power-ups and other things out of the shaft
+  placeMover(m, 0);
+  return m;
+}
+function addMovers() {                                              // one or two lifts (they used to slide sideways)
   const want = randInt(1, 2);
   let n = 0;
   for (let i = 0; i < 200 && n < want; i++) {
-    const len = rand(150, 210), horiz = Math.random() < 0.6, amp = horiz ? rand(90, 160) : rand(60, 110), c = { x: rand(250, 1030), y: rand(200, 480) };
-    const ax = horiz ? amp : 0, ay = horiz ? 0 : amp;
-    const swept = [-1, -0.5, 0, 0.5, 1].flatMap(t => slabPts(c.x + ax * t, c.y + ay * t, len, 0));      // everywhere the platform will be
+    const len = rand(140, 210), x = rand(200, 1080), high = rand(150, 400), low = Math.min(high + rand(110, 260), 570);
+    if (low - high < 100) continue;
+    const swept = [0, 0.25, 0.5, 0.75, 1].flatMap(t => slabPts(x, low + (high - low) * t, len, 0));      // everywhere the lift will be
     if (swept.some(p => p.x < 40 || p.x > W - 40 || p.y < 100 || p.y > WATER_Y - 80 || nearSpawn(p.x, p.y, 100) || !freeAir(p.x, p.y))) continue;
-    if (!clearOf(swept, 85)) continue;
+    if (!clearOf(swept, 65)) continue;
     if (L.rotors.some(r => swept.some(p => Math.hypot(p.x - r.pos.x, p.y - r.pos.y) < r.len / 2 + 60))) continue;
-    if (L.movers.some(m => Math.hypot(m.base.x - c.x, m.base.y - c.y) < 260)) continue;
-    const body = Bodies.rectangle(c.x, c.y, len, 16, { ...TERRAIN_PROPS });
-    Body.setMass(body, 1e6); Body.setInertia(body, Infinity);
-    Composite.add(engine.world, body);
-    const m = { body, base: c, ax, ay, w: rand(0.5, 0.9), phase: rand(0, 6.28), len };
-    L.movers.push(m); L.items.push({ type: 'mover', m });
-    placeMover(m, 0);
+    if (L.movers.some(m => Math.abs(m.x - x) < (m.len + len) / 2 + 80)) continue;
+    addLift(x, low, high, len, rand(6, 10), rand(0, 1));
     n++;
   }
-  if (n) L.extras.push('moving platform');
+  if (n) L.extras.push('lift');
 }
 // Power-ups: a few floating orbs, boost (a burst of speed, then 2.5 s of extra power and top speed) or shield
 // (absorbs the next head bump). Taken ones do not come back that round.
@@ -2271,6 +2291,9 @@ function drawTerrain() {
       ctx.fillStyle = '#4caf50'; ctx.fillRect(6, -10, 6, H + 20); ctx.fillRect(W - 12, -10, 6, H + 20);
     } else if (it.type === 'mover') {
       const m = it.m;
+      ctx.fillStyle = '#3a434e';                                                                        // the shaft: a guide rail each side, and a stop at the top and the bottom
+      for (const sx of [-1, 1]) ctx.fillRect(m.x + sx * (m.len / 2 + 7) - 3, m.high - 26, 6, m.low - m.high + 44);
+      ctx.fillRect(m.x - m.len / 2 - 10, m.high - 28, m.len + 20, 5); ctx.fillRect(m.x - m.len / 2 - 10, m.low + 14, m.len + 20, 5);
       ctx.save(); ctx.translate(m.body.position.x, m.body.position.y);
       ctx.fillStyle = '#5b6672'; ctx.fillRect(-m.len / 2, -8, m.len, 16);
       ctx.fillStyle = '#9aa7b4'; ctx.fillRect(-m.len / 2, -8, m.len, 4);
