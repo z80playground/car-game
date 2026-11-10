@@ -130,7 +130,7 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
 <script>
-const VERSION = 21;                                 // bump by one with every change to the game
+const VERSION = 22;                                 // bump by one with every change to the game
 document.getElementById('ver').textContent = 'v' + VERSION;
 const { Engine, Bodies, Body, Composite, Constraint, Events } = Matter;
 
@@ -1331,12 +1331,13 @@ function newRound() {
   trailerLen = opts.trailer ? 180 : 0; spawnK = opts.carScale;
   spawnEndX = opts.threeWheel ? 100 : 62; spawnWheelX = opts.threeWheel ? [84, 0, -84] : opts.tall ? [62, -62] : opts.wide ? [WIDE_WX, -WIDE_WX] : [44, -44];
   const fxRoll = { flag: Math.random() < 0.3 };   // level events: a flag to grab
-  const prevLast = lastLevelId, circleGlue = Math.random() < 0.4;      // on the Circle, two rounds in five have green sticky tyres
+  const prevLast = lastLevelId, circleGlue = Math.random() < 0.5;      // on the Circle, half the rounds have green sticky tyres (and then no power-ups at all)
   for (let attempt = 0; attempt < (trailerLen || spawnK > 1 || spawnEndX > 62 || opts.scale > 1.5 || opts.hammer || opts.tractor ? 30 : 8); attempt++) {   // never start a car inside the ground (a trailer makes that harder, so try more): rebuild the level if it would
     buildLevel(attempt ? L.id : null);
-    if (L.bare || Math.random() < 0.3) addPickups();      // power-ups on about one round in three; the bare circle always has rockets
+    const glueCircle = circleGlue && L.id === 'circle';                    // the sticky-tyre Circle has no power-ups at all: no orbs and no flag
+    if (!glueCircle && (L.bare || Math.random() < 0.3)) addPickups();      // power-ups on about one round in three; the bare circle always has rockets
     if (roundMod && roundMod.id === 'storm') makeSlippery();
-    addLevelFx(fxRoll);
+    addLevelFx(glueCircle ? { flag: false } : fxRoll);
     if (slime) { makeSlippery(0.4); L.extras.push('slimy floor'); }
     if (opts.wide && !opts.tall && !opts.threeWheel) L.extras.push('wide wheelbase');
     if (circleGlue && L.id === 'circle') L.extras.push('green sticky tyres');
