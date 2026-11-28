@@ -130,7 +130,7 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
 <script>
-const VERSION = 26;                                 // bump by one with every change to the game
+const VERSION = 29;                                 // bump by one with every change to the game
 document.getElementById('ver').textContent = 'v' + VERSION;
 const { Engine, Bodies, Body, Composite, Constraint, Events } = Matter;
 
@@ -999,6 +999,14 @@ const LEVELS = [
       addLift(rand(850, 900), low, floorY - rand(280, 340), rand(290, 330), rand(8, 10), 0.4);          // starts at the top, so the two take turns
       return true;
   } },
+  { id: 'liftduel', name: 'Lift Duel', floor: 0, walls: 0, noIslands: true, build() {          // two lifts side by side, each half the screen wide, over lava and nothing else: one car starts on each
+      lava = true;
+      const th = 16, T = rand(7, 9), low = rand(540, 575), high = rand(300, 360);
+      const a = addLift(W / 4, low, high, W / 2, T, 0, th);                 // starts at the bottom
+      const b = addLift(W * 3 / 4, low, high, W / 2, T, 0.5, th);           // starts at the top, so the two go up and down in turn
+      const on = (m, dx) => ({ P: { x: m.x + dx, y: m.body.position.y - th / 2 - liftGap() }, ang: 0 });
+      return setSpawns(on(a, -rand(60, 160)), on(b, rand(60, 160)));
+  } },
   { id: 'chaos', name: 'Total Chaos', floor: 0.5, walls: 0.5, movers: 0.4, crumble: 0.4, build() {          // the surprise level: five to nine pieces of random kinds and sizes dropped in at random, between two start slabs
       if (!setSpawns(startSlab('blue', { y: [200, 460], tilt: 0.3 }), startSlab('red', { y: [200, 460], tilt: 0.3 }))) return false;
       let made = 0;
@@ -1115,7 +1123,7 @@ function buildCar(id, P0, ang, o = {}) {
     };
     const w = square ? Bodies.rectangle(pos.x, pos.y, 2 * k(half), 2 * k(half), { ...props, angle: ang, chamfer: { radius: k(3) } })
                      : Bodies.circle(pos.x, pos.y, k(Rw), props);
-    if (tractor) { w.rad = k(Rw); w.undriven = !rear; }
+    if (tractor) { w.rad = k(Rw); w.undriven = !rear; w.lx = wx; }                // lx: which end of the car this wheel is at
     axles.push(Constraint.create({
       // Matter measures pointA in the body's orientation at creation time, so rotate it to the spawn slope.
       // The axle is a spring (stiffness below 1) so the car squashes on landing.
@@ -1632,6 +1640,7 @@ Events.on(engine, 'beforeUpdate', () => {
       if (dir !== 0) c.facing = dir;
       else { const v = c.body.velocity, a = c.body.angle, vf = v.x * Math.cos(a) + v.y * Math.sin(a); if (vf > 3) c.facing = 1; else if (vf < -3) c.facing = -1; }
     }
+    if (c.tractor) stepTractorWheels(c);
     c.throttle = dir !== 0 && state === 'playing' ? Math.min(1, (c.throttle || 0) + TUNE.accel * STEP / 1000) : 0;
     c.airTime = touching.has(id) ? 0 : (c.airTime || 0) + STEP;
     const airborne = c.airTime > TUNE.airDelay;
@@ -1852,6 +1861,26 @@ function burstTyre(c, w) {                                           // the tyre
   popup(w.position.x, w.position.y - 50, 'POP!', '#ff8a3d', 1000, 34);
   spawnDust(w.position.x, w.position.y, 16, 'gold', { speed: [80, 260], size: [3, 8] }); sfx.pop(w.position.x); sfx.crash(w.position.x);
   shake = Math.max(shake, 8);
+}
+
+// A tractor's small wheel is always at the front, whichever way it is going: when it turns round, the two wheels swap
+// sizes at once, so the big driven wheel is at the back again. Each wheel's lowest point stays where it was
+// (the axle and the wheel rise as it grows), so the tractor does not jump.
+function stepTractorWheels(c) {
+  const K = c.carScale, small = WHEEL_R * 0.75 * K, big = WHEEL_R * 1.9 * K;
+  c.wheels.forEach((w, i) => {
+    const front = w.lx * c.facing > 0, want = front ? small : big;
+    w.undriven = front;
+    if (Math.abs(w.rad - want) < 0.01) return;
+    const r = want;
+    Body.scale(w, r / w.rad, r / w.rad);
+    const ax = c.axles[i], ca = Math.cos(ax.angleA), sa = Math.sin(ax.angleA), p = ax.pointA;   // the axle point, turned into the car's own frame
+    const lx = ca * p.x + sa * p.y, ly = -sa * p.x + ca * p.y + (w.rad - r);
+    ax.pointA = { x: ca * lx - sa * ly, y: sa * lx + ca * ly };
+    const d = w.rad - r;                                            // move the wheel with its axle, so it neither sinks into the ground nor yanks the spring
+    Body.setPosition(w, { x: w.position.x - sa * d, y: w.position.y + ca * d });
+    w.rad = r;
+  });
 }
 
 function checkRules() {
