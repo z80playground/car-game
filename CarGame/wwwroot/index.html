@@ -130,7 +130,7 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
 <script>
-const VERSION = 30;                                 // bump by one with every change to the game
+const VERSION = 35;                                 // bump by one with every change to the game
 document.getElementById('ver').textContent = 'v' + VERSION;
 const { Engine, Bodies, Body, Composite, Constraint, Events } = Matter;
 
@@ -175,7 +175,9 @@ const ROUND_MODS = [
   { id: 'fly', name: 'FLYING CARS! HOLD A KEY TO FLY THE WAY YOU ARE POINTING' },
   { id: 'glue', name: 'GLUE TYRES! STICK TO ANYTHING' },
   { id: 'tractor', name: 'TRACTORS! HUGE BACK WHEELS, HARD TO TIP OVER' },
+  { id: 'tank', name: 'TANKS! THEY FIRE ALL BY THEMSELVES' },
   { id: 'legs', name: 'LEGS INSTEAD OF WHEELS! RUN, CARS, RUN!', wheelScale: 1.4 },
+  { id: 'walk', name: 'WALKING LEGS! LEFT, RIGHT, LEFT, RIGHT!', wheelScale: 1.3 },
   { id: 'chickens', name: 'CHICKEN RAIN! BAWK BAWK BAWK!', rain: { emoji: '🐔', r: [20, 28], density: 0.0006, rest: 0.5, every: [450, 850], max: 14 } },
   { id: 'pianos', name: 'FALLING PIANOS! WATCH OUT FOR THE MUSIC', rain: { emoji: '🎹', r: [28, 36], density: 0.006, rest: 0.1, every: [1200, 2000], max: 6 } },
   { id: 'cows', name: 'COW STAMPEDE FROM THE SKY! MOOOO', rain: { emoji: '🐄', r: [32, 42], density: 0.003, rest: 0.2, every: [1800, 2800], max: 5 } },
@@ -195,7 +197,8 @@ const FLY = { hover: 0.62, thrust: 1.5, maxSpeed: 11, drag: 0.996, ceiling: 100,
 // The rain rounds (things falling from the sky) are only taken 3 times in 10 when they come up, because they get boring quickly.
 const FLY_EXTRA = 4;   // flying cars are in the draw this many extra times, so they come up much more often
 const TRACTOR_EXTRA = 4;   // tractors are in the draw this many extra times too
-const MOD_POOL = [...ROUND_MODS, ...Array.from({ length: FLY_EXTRA }, () => ROUND_MODS.find(m => m.id === 'fly')), ...Array.from({ length: TRACTOR_EXTRA }, () => ROUND_MODS.find(m => m.id === 'tractor'))];
+const TANK_EXTRA = 2;      // and tanks a couple of extra times
+const MOD_POOL = [...ROUND_MODS, ...Array.from({ length: FLY_EXTRA }, () => ROUND_MODS.find(m => m.id === 'fly')), ...Array.from({ length: TRACTOR_EXTRA }, () => ROUND_MODS.find(m => m.id === 'tractor')), ...Array.from({ length: TANK_EXTRA }, () => ROUND_MODS.find(m => m.id === 'tank'))];
 const pickMod = () => { for (let i = 0; i < 6; i++) { const m = pick(MOD_POOL); if (!m.rain || Math.random() < 0.3) return m; } return pick(MOD_POOL.filter(m => !m.rain)); };
 const WIND_ACCEL = 0.0005;        // gale strength (px per ms squared; gravity is about 0.00135)
 
@@ -229,6 +232,7 @@ let waterY = WATER_Y;                                // the water surface; sudde
 let sd = null;                                       // sudden death: { kind, start, inset, bodies, bannerUntil }
 let roundNo = 0, nextWideRound = randInt(6, 10), nextPickupRound = randInt(3, 5), roundMod = null, wind = null;
 let drunk = null, meteorNext = 0, bird = null;
+let shells = [];                                     // tank shells in flight: { body, owner, born }
 let lava = false, slime = false, rooAt = 0, roo = null, fun = null, popups = [];   // boiling lava instead of water; the kangaroo (when it arrives and the animal itself); timers for the silly rounds; floating words                    // dizzy drivers: { flipped, next }; meteor shower: when the next rock falls
 let shake = 0;                                       // screen shake amplitude in pixels
 let timeScale = 1, slow = null;                      // slow motion: { start, ms }
@@ -1368,7 +1372,7 @@ function newRound() {
   fadeIn = celebrate ? { color: CARS[celebrate.id].color, start: clock } : null;   // fade back from the winner's colour
   celebrate = null;
   roundNo++;
-  roundMod = null; wind = null; drunk = null; meteorNext = 0; bird = null; fun = null; roo = null; popups = [];
+  roundMod = null; wind = null; drunk = null; meteorNext = 0; bird = null; fun = null; roo = null; popups = []; shells = [];
   engine.gravity.x = 0;
   lava = Math.random() < 0.5;                                         // about one round in two the water is boiling lava
   slime = Math.random() < 0.03;                                       // and very rarely the floor is slimy all over
@@ -1405,6 +1409,8 @@ function newRound() {
     if (roundMod && roundMod.id === 'wings') for (const id in cars) cars[id].wings = true;
     if (roundMod && roundMod.id === 'fly') for (const id in cars) cars[id].flier = true;
     if (roundMod && roundMod.id === 'legs') for (const id in cars) for (const w of cars[id].wheels) w.legs = true;
+    if (roundMod && roundMod.id === 'walk') for (const id in cars) for (const w of cars[id].wheels) { w.walk = true; w.feet = null; w.car = cars[id]; }
+    if (roundMod && roundMod.id === 'tank') for (const id in cars) { cars[id].tank = true; cars[id].fireAt = 0; }
     if ((roundMod && roundMod.id === 'glue') || (circleGlue && L.id === 'circle')) for (const id in cars) { cars[id].glue = true; cars[id].glueRound = true; for (const w of cars[id].wheels) w.glue = true; }
     if (opts.hammer) for (const id in cars) addHammer(cars[id]);
     if (!carsOverlapTerrain()) break;
@@ -1597,6 +1603,7 @@ Events.on(engine, 'beforeUpdate', () => {
   }
   if (state === 'playing' && rooAt) stepRoo();
   if (state === 'playing') stepLevelFx();
+  if (state !== 'ready') stepTanks();
   for (const id in cars) { const c = cars[id];
     if (c.flierUntil && clock > c.flierUntil) { c.flier = false; c.flierUntil = 0; }                                                       // the flag's flying car wears off
     if (c.glueUntil && clock > c.glueUntil) { c.glue = false; c.glueUntil = 0; for (const w of c.wheels) w.glue = false; }          // the flag's sticky-tyre bonus runs out
@@ -1856,6 +1863,62 @@ function drawFlag(now) {
   const a = 0.5 + 0.5 * Math.sin(now / 250); ctx.strokeStyle = (fl ? 'rgba(196,161,255,' : 'rgba(255,225,102,') + (0.25 + 0.35 * a) + ')'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(f.x, f.y, 26 + 5 * a, 0, 7); ctx.stroke();   // a glint so it can be found
   ctx.restore();
 }
+// Walking legs: each wheel is a hip with two legs that take proper steps. A foot stays planted on the ground while the car
+// moves over it; when it has been left too far behind (or got too far ahead) it lifts, swings through in an arc and plants
+// again ahead, and the two legs on a hip take turns. In the air the feet dangle and paddle. The wheel is still there in the
+// physics (it is what actually carries the car), but only the legs are drawn.
+function stepFeet(w, r) {
+  const c = w.car, a = c ? c.body.angle : 0, al = { x: Math.cos(a), y: Math.sin(a) }, dn = { x: -al.y, y: al.x };
+  const home = { x: w.position.x + dn.x * r, y: w.position.y + dn.y * r };                  // the ground right under the hip
+  const v = w.velocity.x * al.x + w.velocity.y * al.y, sp = Math.abs(v), mv = v >= 0 ? 1 : -1;
+  const now = clock;
+  if (touchInfo.wheelGround.has(w)) w.lastGround = now;
+  const grounded = now - (w.lastGround || -1e9) < 300;               // contacts flicker while rolling: count it as on the ground for a moment after each touch
+  if (!w.feet) w.feet = [0.35, -0.35].map(k => ({ x: home.x + al.x * k * r, y: home.y + al.y * k * r, swing: null }));
+  const stride = r * 0.7, reach = r * 1.45;
+  for (const [i, f] of w.feet.entries()) {
+    const other = w.feet[1 - i];
+    if (f.swing) {
+      const t = Math.min(1, (now - f.swing.t0) / f.swing.ms), to = { x: home.x + al.x * mv * stride * 0.8, y: home.y + al.y * mv * stride * 0.8 };   // aim keeps up with the hip
+      const lift = Math.sin(Math.PI * t) * r * 0.55;
+      f.x = f.swing.x + (to.x - f.swing.x) * t - dn.x * lift; f.y = f.swing.y + (to.y - f.swing.y) * t - dn.y * lift;
+      if (t >= 1) f.swing = null;
+      continue;
+    }
+    if (!grounded) {                                                  // in the air: the feet hang down and paddle
+      const k = (i ? -1 : 1) * 0.3 + Math.sin(now / 90 + i * Math.PI) * 0.35;
+      f.x = home.x + al.x * k * r - dn.x * r * 0.1; f.y = home.y + al.y * k * r - dn.y * r * 0.1;
+      continue;
+    }
+    const off = (f.x - home.x) * al.x + (f.y - home.y) * al.y, far = Math.hypot(f.x - w.position.x, f.y - w.position.y) > reach;
+    if ((off * mv < -stride * 0.55 && sp > 0.3 && !other.swing) || far) {   // left behind: take a step
+      const ms = Math.max(70, Math.min(220, (stride * 1.4) / Math.max(0.01, sp * 60 / 1000)));
+      f.swing = { x: f.x, y: f.y, t0: now, ms };
+    }
+  }
+}
+function drawWalkLegs(w, r) {
+  stepFeet(w, r);
+  const c = w.car, a = c ? c.body.angle : 0, al = { x: Math.cos(a), y: Math.sin(a) }, fwd = (c && c.facing) || 1;
+  ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  const bone = r * 0.78;
+  w.feet.forEach((f, i) => {
+    const hx = w.position.x, hy = w.position.y, dx = f.x - hx, dy = f.y - hy, d = Math.min(Math.hypot(dx, dy) || 1, bone * 1.98);
+    const ux = dx / (Math.hypot(dx, dy) || 1), uy = dy / (Math.hypot(dx, dy) || 1), h = Math.sqrt(Math.max(0, bone * bone - d * d / 4));
+    let px = -uy, py = ux; if ((px * al.x + py * al.y) * fwd < 0) { px = -px; py = -py; }         // knees bend the way the car is facing
+    const fx = hx + ux * d, fy = hy + uy * d, kx = hx + ux * d / 2 + px * h, ky = hy + uy * d / 2 + py * h;
+    for (const [col, lw] of [['#1b2433', r * 0.4], [i ? '#3b5bab' : '#4a6fc9', r * 0.28]]) {      // trousers
+      ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(kx, ky); ctx.lineTo(fx, fy); ctx.stroke();
+    }
+    ctx.save(); ctx.translate(fx, fy); ctx.rotate(a); ctx.scale(fwd, 1);                          // a shoe, toe forwards, sole along the ground
+    ctx.fillStyle = '#2a2f3a'; ctx.strokeStyle = '#1b2433'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.ellipse(r * 0.12, -r * 0.05, r * 0.36, r * 0.17, 0, 0, 7); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.fillRect(-r * 0.2, r * 0.05, r * 0.6, r * 0.06);
+    ctx.restore();
+  });
+  ctx.fillStyle = '#3b5bab'; ctx.strokeStyle = '#1b2433'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(w.position.x, w.position.y, r * 0.24, 0, 7); ctx.fill(); ctx.stroke();   // hip
+  ctx.restore();
+}
 function drawLegs(w, r) {                                           // legs instead of wheels: two legs per wheel, the feet going round the rim
   ctx.save(); ctx.translate(w.position.x, w.position.y);
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
@@ -2075,6 +2138,130 @@ function explodeBomb(ownerId) {
   blastAt(x, y, BOMB_RADIUS, BOMB_KILL, 1, 18);
 }
 // An explosion: flash, sparks and dust, a shove for any car within `radius` (harder the nearer), and any head within `killR` of it is blown up.
+/* ---------- tanks: each fires a shell on its own every 4-6 seconds; shells bounce about for up to 4 seconds, then explode, or explode at once on hitting any car (the one that fired it too) ---------- */
+const TANK = { first: [1500, 3000], every: [4000, 6000], speed: 11, life: 4000, grace: 250, lift: 0.65, r: 6, blast: 170, kill: 52 };   // timings in ms; muzzle speed; a shell feels only 35% of gravity
+const BARREL = { x: -30, y: -30, len: 56, up: 0.2 };                  // the barrel, in the car's own drawing coordinates: where it pivots, how long, how far it points up
+function fireShell(c, id) {
+  const a = c.body.angle, ca = Math.cos(a), sa = Math.sin(a), K = c.carScale, f = c.flipX;
+  const lx = f * K * (BARREL.x + BARREL.len * Math.cos(BARREL.up)) + c.off.x, ly = K * (BARREL.y - BARREL.len * Math.sin(BARREL.up)) + c.off.y;     // the muzzle
+  const x = c.body.position.x + ca * lx - sa * ly, y = c.body.position.y + sa * lx + ca * ly;
+  const dx = f * Math.cos(BARREL.up), dy = -Math.sin(BARREL.up), vx = ca * dx - sa * dy, vy = sa * dx + ca * dy;
+  const body = Bodies.circle(x, y, TANK.r, { restitution: 0.9, friction: 0, frictionStatic: 0, frictionAir: 0, density: 0.004, label: 'shell' });
+  Body.setVelocity(body, { x: vx * TANK.speed + c.body.velocity.x, y: vy * TANK.speed + c.body.velocity.y });
+  Composite.add(engine.world, body);
+  shells.push({ body, owner: id, born: clock }); c.firedAt = clock;
+  shove(c, -vx * 1.2, -vy * 1.2);                                    // a little recoil
+  spawnDust(x, y, 10, 'normal', { speed: [60, 200], size: [4, 9] }); sfx.pop(x); sfx.bump(x);
+  popup(x, y - 20, 'BANG!', '#ffd23f', 600, 22);
+}
+function explodeShell(sh) {
+  const x = sh.body.position.x, y = sh.body.position.y;
+  Composite.remove(engine.world, sh.body); sh.gone = true;
+  sfx.boom(x); blastAt(x, y, TANK.blast, TANK.kill, 0.9, 12);
+}
+function stepTanks() {
+  if (state === 'playing') for (const id in cars) {
+    const c = cars[id];
+    if (!c.tank) continue;
+    if (!c.fireAt) c.fireAt = clock + rand(TANK.first[0], TANK.first[1]);
+    if (clock >= c.fireAt) { c.fireAt = clock + rand(TANK.every[0], TANK.every[1]); fireShell(c, id); }
+  }
+  for (const sh of shells) {
+    if (sh.gone) continue;
+    const b = sh.body;
+    Body.applyForce(b, b.position, { x: 0, y: -b.mass * engine.gravity.scale * TANK.lift });   // shells fly flat and keep bouncing
+    if (b.position.x < -300 || b.position.x > W + 300 || b.position.y < -600) { Composite.remove(engine.world, b); sh.gone = true; continue; }   // gone off into the distance
+    let hit = clock - sh.born >= TANK.life || b.position.y > waterY;
+    if (!hit) for (const id in cars) {
+      if (id === sh.owner && clock - sh.born < TANK.grace) continue;           // just fired: clear of its own barrel first
+      if (Matter.Query.collides(b, carBodies(cars[id])).length) { hit = true; break; }
+    }
+    if (hit) explodeShell(sh);
+  }
+  shells = shells.filter(sh => !sh.gone);
+}
+function drawShells() {
+  for (const sh of shells) {
+    const b = sh.body, left = TANK.life - (clock - sh.born), warn = left < 1000 && Math.floor(clock / 110) % 2;
+    ctx.save(); ctx.translate(b.position.x, b.position.y); ctx.rotate(Math.atan2(b.velocity.y, b.velocity.x));
+    ctx.fillStyle = warn ? '#ff4d2e' : '#3a3f47'; ctx.strokeStyle = '#1b2433'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.ellipse(0, 0, TANK.r * 1.6, TANK.r, 0, 0, 7); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#d9a441'; ctx.fillRect(-TANK.r * 1.6, -TANK.r * 0.6, 4, TANK.r * 1.2);                     // brass base
+    ctx.restore();
+  }
+}
+// A tank's running gear: a loop of track plates round a toothed drive sprocket at the back and an idler at the front, with
+// four small steel road wheels pressing the bottom run down. None of the wheels has a tyre. The two end wheels are the car's
+// real (physics) wheels; the road wheels and the plates are only drawn, and move with the wheels as they turn.
+function steelWheel(x, y, r, ang, teeth = 0) {
+  ctx.save(); ctx.translate(x, y); ctx.rotate(ang);
+  ctx.strokeStyle = '#1b2433'; ctx.lineWidth = 2;
+  if (teeth) {                                                       // a sprocket: teeth all round that drive the track
+    ctx.fillStyle = '#5b626b'; ctx.beginPath();
+    for (let i = 0; i < teeth * 2; i++) { const t = i / (teeth * 2) * Math.PI * 2, rr = i % 2 ? r * 0.86 : r * 1.04; ctx.lineTo(Math.cos(t) * rr, Math.sin(t) * rr); }
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+  }
+  ctx.fillStyle = '#9aa3ad'; ctx.beginPath(); ctx.arc(0, 0, r * (teeth ? 0.8 : 1), 0, 7); ctx.fill(); ctx.stroke();
+  ctx.strokeStyle = '#6b737d'; ctx.lineWidth = Math.max(1.5, r * 0.12); ctx.beginPath(); ctx.arc(0, 0, r * (teeth ? 0.62 : 0.78), 0, 7); ctx.stroke();   // the dished rim
+  ctx.fillStyle = '#5b626b'; ctx.beginPath(); ctx.arc(0, 0, r * 0.32, 0, 7); ctx.fill();                                                                   // hub
+  ctx.fillStyle = '#2f343a';
+  for (let i = 0; i < 5; i++) { const t = i / 5 * Math.PI * 2; ctx.beginPath(); ctx.arc(Math.cos(t) * r * 0.48, Math.sin(t) * r * 0.48, Math.max(1.2, r * 0.07), 0, 7); ctx.fill(); }   // bolts
+  ctx.restore();
+}
+function drawTreads(c) {
+  const [w0, w1] = c.wheels, R = Math.max(w0.rad || c.wheelR, w1.rad || c.wheelR) + 4;    // the track's outer radius at each end
+  const A = w0.position, B = w1.position, len = Math.hypot(B.x - A.x, B.y - A.y) || 1;
+  const ux = (B.x - A.x) / len, uy = (B.y - A.y) / len;
+  let nx = -uy, ny = ux;                                               // the normal pointing down, away from the car's roof
+  const ba = c.body.angle; if (nx * -Math.sin(ba) + ny * Math.cos(ba) < 0) { nx = -nx; ny = -ny; }
+  const nose = { x: Math.cos(ba) * c.facing, y: Math.sin(ba) * c.facing };
+  const back = (w1.position.x - w0.position.x) * nose.x + (w1.position.y - w0.position.y) * nose.y > 0 ? w0 : w1;   // the sprocket is at the back
+  // the loop: bottom run A->B, round B, top run B->A, round A
+  const sg = nx * uy - ny * ux < 0 ? -1 : 1;                           // which way round the ends go, so they bulge outwards
+  const per = 2 * len + 2 * Math.PI * R, at = d => {
+    d = ((d % per) + per) % per;
+    if (d < len) return { x: A.x + ux * d + nx * R, y: A.y + uy * d + ny * R, tx: ux, ty: uy };
+    d -= len;
+    if (d < Math.PI * R) { const t = Math.atan2(ny, nx) + sg * d / R; return { x: B.x + Math.cos(t) * R, y: B.y + Math.sin(t) * R, tx: -sg * Math.sin(t), ty: sg * Math.cos(t) }; }
+    d -= Math.PI * R;
+    if (d < len) return { x: B.x - ux * d - nx * R, y: B.y - uy * d - ny * R, tx: -ux, ty: -uy };
+    d -= len; const t = Math.atan2(-ny, -nx) + sg * d / R; return { x: A.x + Math.cos(t) * R, y: A.y + Math.sin(t) * R, tx: -sg * Math.sin(t), ty: sg * Math.cos(t) };
+  };
+  ctx.save();
+  // the belt under the plates
+  ctx.beginPath(); for (let d = 0; d <= per; d += 4) { const p = at(d); ctx.lineTo(p.x, p.y); } ctx.closePath();
+  ctx.strokeStyle = '#1b2433'; ctx.lineWidth = 9; ctx.stroke();
+  ctx.strokeStyle = '#3a3d36'; ctx.lineWidth = 6; ctx.stroke();
+  // the plates, travelling round the loop as the wheels turn
+  const pitch = 9, shift = -sg * w0.angle * (w0.rad || c.wheelR);
+  ctx.fillStyle = '#62665c'; ctx.strokeStyle = '#1b2433'; ctx.lineWidth = 1.2;
+  for (let d = 0; d < per - 1; d += per / Math.round(per / pitch)) {
+    const p = at(d + shift);
+    ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(Math.atan2(p.ty, p.tx));
+    ctx.fillRect(-3.3, -4.5, 6.6, 9); ctx.strokeRect(-3.3, -4.5, 6.6, 9);
+    ctx.fillStyle = '#2f322b'; ctx.fillRect(-1, -4.5, 2, 9); ctx.fillStyle = '#62665c';                     // the grouser bar on each plate
+    ctx.restore();
+  }
+  // the wheels inside: sprocket at the back, idler at the front, four road wheels on the bottom run
+  const rw = R * 0.42, spin = w0.angle * (w0.rad || c.wheelR);
+  for (let i = 1; i <= 4; i++) {
+    const t = i / 5, x = A.x + ux * len * t + nx * (R - rw - 4.5), y = A.y + uy * len * t + ny * (R - rw - 4.5);
+    steelWheel(x, y, rw, spin / rw);
+  }
+  for (const w of c.wheels) steelWheel(w.position.x, w.position.y, R - 7, w.angle, w === back ? 9 : 0);
+  ctx.restore();
+}
+function drawTurret(c) {                                             // in the car's own drawing coordinates
+  ctx.save();
+  ctx.strokeStyle = '#1b2433'; ctx.lineWidth = 2.5;
+  ctx.translate(BARREL.x, BARREL.y); ctx.rotate(-BARREL.up);
+  ctx.fillStyle = '#4b5320'; ctx.fillRect(0, -4, BARREL.len, 8); ctx.strokeRect(0, -4, BARREL.len, 8);           // the barrel
+  ctx.fillStyle = '#3b4219'; ctx.fillRect(BARREL.len - 8, -5.5, 8, 11); ctx.strokeRect(BARREL.len - 8, -5.5, 8, 11);
+  ctx.restore();
+  ctx.fillStyle = '#4b5320'; ctx.beginPath(); ctx.arc(BARREL.x, BARREL.y + 10, 15, Math.PI, 0); ctx.closePath(); ctx.fill(); ctx.stroke();   // the dome
+  const since = clock - (c.firedAt || -1e9);
+  if (since >= 0 && since < 90) { ctx.fillStyle = 'rgba(255,210,63,0.9)'; ctx.beginPath(); ctx.arc(BARREL.x + BARREL.len * Math.cos(BARREL.up) + 8, BARREL.y - BARREL.len * Math.sin(BARREL.up) - 1.5, 10, 0, 7); ctx.fill(); }
+}
 function blastAt(x, y, radius, killR, kickScale, shakeAmount) {
   particles.push({ type: 'blast', x, y, life: 0.55, max: 0.55 });
   spawnSparks(x, y); spawnSparks(x, y);
@@ -2430,6 +2617,7 @@ function drawWheel(w, r, square) {
     ctx.restore();
     return;
   }
+  if (w.walk) return drawWalkLegs(w, r);
   if (w.legs) return drawLegs(w, r);
   ctx.save();
   ctx.translate(w.position.x, w.position.y); ctx.rotate(w.angle);
@@ -2538,7 +2726,8 @@ function drawStun(c) {                                               // a knocke
 function drawCar(c) {
   if (c.body2) return drawCar3(c);
   const { body, def } = c;
-  for (const w of c.wheels) drawWheel(w, w.rad || c.wheelR, c.square);       // drawn first: the bonnet and boot cover the wheel tops
+  if (c.tank) drawTreads(c);                                        // a tank's wheels are drawn as part of its tracks
+  else for (const w of c.wheels) drawWheel(w, w.rad || c.wheelR, c.square);       // drawn first: the bonnet and boot cover the wheel tops
   if (c.tall) {                                                     // tall suspension: a strut from the body down to each hub
     const a = body.angle, ca = Math.cos(a), sa = Math.sin(a);
     c.wheels.forEach((w, i) => {
@@ -2553,6 +2742,7 @@ function drawCar(c) {
   ctx.translate(body.position.x, body.position.y); ctx.rotate(body.angle);
   ctx.translate(c.off.x, c.off.y); ctx.scale(c.flipX * c.carScale, c.carScale);
 
+  if (c.tank) drawTurret(c);
   drawHead(c);                                                   // drawn before the body so the cockpit hides the neck
 
   // body
@@ -2706,6 +2896,7 @@ function draw(now) {
   for (const id in cars) drawStun(cars[id]);
   for (const id in cars) drawHammer(cars[id]);
   drawBird();
+  drawShells();
   for (const id in cars) drawBomb(cars[id]);
   ctx.save();
   if (L.bg === 'ring') { tracePath(L.ringPts); ctx.clip(); }
