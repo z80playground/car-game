@@ -130,7 +130,7 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
 <script>
-const VERSION = 35;                                 // bump by one with every change to the game
+const VERSION = 38;                                 // bump by one with every change to the game
 document.getElementById('ver').textContent = 'v' + VERSION;
 const { Engine, Bodies, Body, Composite, Constraint, Events } = Matter;
 
@@ -311,6 +311,10 @@ const sfx = (() => {
     chime(kind, x) {
       if (kind === 'boost') { noise(0.4, { gain: 0.18, from: 400, to: 5000, type: 'bandpass', at: x }); tone(440, 0.3, { type: 'sawtooth', to: 1320, gain: 0.12, at: x }); }
       else { tone(880, 0.35, { gain: 0.18, at: x }); tone(1320, 0.45, { gain: 0.14, delay: 0.09, at: x }); tone(1760, 0.5, { gain: 0.1, delay: 0.18, at: x }); }
+    },
+    scream(x) {                                                                // the driver screams: a rising then falling wail, two voices slightly apart, and a hiss of steam
+      for (const [f, ty, gn] of [[620, 'sawtooth', 0.14], [655, 'square', 0.07]]) { tone(f, 0.22, { type: ty, to: f * 2, gain: gn, at: x }); tone(f * 2, 0.75, { type: ty, to: f * 0.7, gain: gn, delay: 0.22, at: x }); }
+      noise(0.9, { gain: 0.22, from: 5000, to: 2500, type: 'highpass', at: x });
     },
     pop(x) { tone(700, 0.12, { type: 'triangle', to: 180, gain: 0.3, at: x }); noise(0.1, { gain: 0.25, from: 4000, type: 'highpass', at: x }); },
     snap(x) { noise(0.09, { gain: 0.6, from: 2500, type: 'highpass', at: x }); tone(130, 0.18, { type: 'square', to: 55, gain: 0.25, at: x }); },
@@ -1679,8 +1683,8 @@ Events.on(engine, 'beforeUpdate', () => {
     } else if (dir !== 0 && state === 'playing') {
       for (const [wi, w] of c.wheels.entries()) {
         const boosted = clock < (c.boostUntil || 0);
-        if (!w.undriven && dir * w.angularVelocity < TUNE.maxSpin * (boosted ? 1.4 : 1) * (c.spinMul || 1)) {
-          const t = dir * TUNE.torque * c.throttle * c.torqueMul * (boosted ? 1.8 : 1) * (w.burst ? 0.5 : 1);   // a popped tyre still drives, at half power
+        if (!w.undriven && dir * w.angularVelocity < TUNE.maxSpin * (boosted ? 1.4 : 1) * (c.spinMul || 1) * (w.burnt ? 0.25 : 1)) {
+          const t = dir * TUNE.torque * c.throttle * c.torqueMul * (boosted ? 1.8 : 1) * (w.burst ? 0.5 : 1) * (w.burnt ? 0.15 : 1);   // a popped tyre still drives, at half power
           w.torque += t;
           c.wheelHalves[wi].torque -= t * WHEELIE_REACTION * (c.tractor ? 0.5 : 1);   // reaction on the chassis (the half that wheel is on): this is what lifts the nose, so only part of it is applied
         }
@@ -1706,7 +1710,11 @@ Events.on(engine, 'beforeUpdate', () => {
         c.body.torque += (GLUE.align * err) * k - GLUE.damp * c.body.angularVelocity;
       }
     }
-    if (lava) for (const w of c.wheels) if (!w.burst && w.bounds.max.y > waterY) burstTyre(c, w);   // a tyre that touches lava goes bang
+    for (const w of c.wheels) if (w.burnt) {                             // burnt stumps scrape and drag: they hardly turn, and each one holds the whole car back
+      Body.setAngularVelocity(w, w.angularVelocity * 0.92);
+      if (touchInfo.touching.has(c.id)) for (const b of [...c.bodies, ...c.wheels]) Body.setVelocity(b, { x: b.velocity.x * STUMP_DRAG, y: b.velocity.y });
+    }
+    if (lava && !c.tank) for (const w of c.wheels) if (w.bounds.max.y > waterY) { if (w.legs || w.walk) { if (!w.burnt) burnLegs(c, w); } else if (!w.burst) burstTyre(c, w); }   // a tyre that touches lava goes bang (legs and a tank's steel wheels have no tyre to burst)
     // sticky mud: any wheel on mud drags the whole car back
     if (c.wheels.some(w => (touchInfo.wheelGround.get(w) || {}).surface === 'mud')) {
       for (const b of [...c.bodies, ...c.wheels]) { const v = Body.getVelocity(b); Body.setVelocity(b, { x: v.x * 0.985, y: v.y * 0.985 }); }
@@ -1864,7 +1872,7 @@ function drawFlag(now) {
   ctx.restore();
 }
 // Walking legs: each wheel is a hip with two legs that take proper steps. A foot stays planted on the ground while the car
-// moves over it; when it has been left too far behind (or got too far ahead) it lifts, swings through in an arc and plants
+// moves over it (the leg straight, as Isaac wanted); when it has been left too far behind (or got too far ahead) it lifts, swings through in an arc and plants
 // again ahead, and the two legs on a hip take turns. In the air the feet dangle and paddle. The wheel is still there in the
 // physics (it is what actually carries the car), but only the legs are drawn.
 function stepFeet(w, r) {
@@ -1901,12 +1909,12 @@ function drawWalkLegs(w, r) {
   stepFeet(w, r);
   const c = w.car, a = c ? c.body.angle : 0, al = { x: Math.cos(a), y: Math.sin(a) }, fwd = (c && c.facing) || 1;
   ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-  const bone = r * 0.78;
+  const bone = r * 0.56;                                              // short bones: a planted leg is pulled straight, and only a lifted one bends a little
   w.feet.forEach((f, i) => {
-    const hx = w.position.x, hy = w.position.y, dx = f.x - hx, dy = f.y - hy, d = Math.min(Math.hypot(dx, dy) || 1, bone * 1.98);
+    const hx = w.position.x, hy = w.position.y, dx = f.x - hx, dy = f.y - hy, d = Math.hypot(dx, dy) || 1;
     const ux = dx / (Math.hypot(dx, dy) || 1), uy = dy / (Math.hypot(dx, dy) || 1), h = Math.sqrt(Math.max(0, bone * bone - d * d / 4));
     let px = -uy, py = ux; if ((px * al.x + py * al.y) * fwd < 0) { px = -px; py = -py; }         // knees bend the way the car is facing
-    const fx = hx + ux * d, fy = hy + uy * d, kx = hx + ux * d / 2 + px * h, ky = hy + uy * d / 2 + py * h;
+    const fx = f.x, fy = f.y, kx = hx + ux * d / 2 + px * h, ky = hy + uy * d / 2 + py * h;
     for (const [col, lw] of [['#1b2433', r * 0.4], [i ? '#3b5bab' : '#4a6fc9', r * 0.28]]) {      // trousers
       ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(kx, ky); ctx.lineTo(fx, fy); ctx.stroke();
     }
@@ -1930,6 +1938,35 @@ function drawLegs(w, r) {                                           // legs inst
     ctx.fillStyle = '#2a2f3a'; ctx.strokeStyle = '#1b2433'; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(fx + 3, fy + r * 0.1, r * 0.34, r * 0.2, 0, 0, 7); ctx.fill(); ctx.stroke();   // a shoe
   }
   ctx.fillStyle = '#6b7280'; ctx.beginPath(); ctx.arc(0, 0, r * 0.2, 0, 7); ctx.fill();
+  ctx.restore();
+}
+// Legs that touch lava get burnt down to short, charred stumps: the driver screams, the wheel underneath shrinks so the car
+// sinks low on that side, and a stump only pushes with 15% of the usual power, turns at a quarter of the usual top speed and
+// drags, so it hardly moves the car.
+const STUMP_DRAG = 0.955;                                          // per physics step, for each stump, while the car is on the ground (a short stump often leaves the car resting on its bonnet instead)
+function burnLegs(c, w) {
+  w.burnt = true; w.glue = false; w.car = c;
+  Body.scale(w, 0.45, 0.45);
+  const h = c.head.position;
+  if (clock > (c.screamUntil || 0)) { c.screamUntil = clock + 1200; sfx.scream(h.x); popup(h.x, h.y - 50, pick(['AAAARGH!', 'OWW OWW OWW!', 'YEEEOWCH!', 'HOT HOT HOT!']), '#ff6b1c', 1400, 34); }
+  spawnDust(w.position.x, w.position.y, 18, 'normal', { speed: [40, 160], size: [6, 13] });
+  for (let i = 0; i < 12; i++) { const life = rand(0.5, 1.1); particles.push({ type: 'spark', x: w.position.x + rand(-12, 12), y: w.position.y, vx: rand(-60, 60), vy: -rand(80, 240), life, max: life, color: pick(['#ffd23f', '#ff9f1c', '#ff6b1c']) }); }
+  shake = Math.max(shake, 6);
+}
+function drawStumps(w, r) {                                         // two short charred stumps, glowing at the ends, with a wisp of smoke
+  const c = w.car, a = c ? c.body.angle : 0, dn = { x: -Math.sin(a), y: Math.cos(a) }, al = { x: Math.cos(a), y: Math.sin(a) }, s = r * 0.45;
+  ctx.save(); ctx.lineCap = 'round';
+  for (const k of [-1, 1]) {
+    const wob = Math.sin(w.angle * 2 + k) * 0.25, fx = w.position.x + (dn.x + al.x * (k * 0.35 + wob)) * s, fy = w.position.y + (dn.y + al.y * (k * 0.35 + wob)) * s;
+    ctx.strokeStyle = '#111'; ctx.lineWidth = r * 0.42; ctx.beginPath(); ctx.moveTo(w.position.x, w.position.y); ctx.lineTo(fx, fy); ctx.stroke();
+    ctx.strokeStyle = '#3a2a1e'; ctx.lineWidth = r * 0.28; ctx.stroke();
+    ctx.fillStyle = 'rgba(255,' + (110 + Math.round(60 * Math.sin(clock / 120 + k))) + ',30,0.9)'; ctx.beginPath(); ctx.arc(fx, fy, r * 0.14, 0, 7); ctx.fill();   // still glowing
+  }
+  for (let i = 0; i < 3; i++) {                                       // smoke
+    const t = ((clock / 900) + i / 3) % 1;
+    ctx.fillStyle = 'rgba(90,90,90,' + (0.35 * (1 - t)).toFixed(2) + ')'; ctx.beginPath(); ctx.arc(w.position.x + Math.sin(t * 6 + i) * 6, w.position.y - t * 40, 4 + t * 8, 0, 7); ctx.fill();
+  }
+  ctx.fillStyle = '#2a2a2a'; ctx.beginPath(); ctx.arc(w.position.x, w.position.y, r * 0.22, 0, 7); ctx.fill();
   ctx.restore();
 }
 function burstTyre(c, w) {                                           // the tyre pops: it shrinks to a flat, floppy rubber ring that still drives, at half power
@@ -2617,6 +2654,7 @@ function drawWheel(w, r, square) {
     ctx.restore();
     return;
   }
+  if (w.burnt) return drawStumps(w, r);
   if (w.walk) return drawWalkLegs(w, r);
   if (w.legs) return drawLegs(w, r);
   ctx.save();
