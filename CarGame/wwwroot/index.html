@@ -130,7 +130,7 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
 <script>
-const VERSION = 29;                                 // bump by one with every change to the game
+const VERSION = 30;                                 // bump by one with every change to the game
 document.getElementById('ver').textContent = 'v' + VERSION;
 const { Engine, Bodies, Body, Composite, Constraint, Events } = Matter;
 
@@ -525,7 +525,7 @@ function addChain(pts, centre, solid, thick, closed = true) {
 }
 
 // Closed, undulating ramp that circles the screen. Cars drive on its inside surface.
-function addRing(amp = [0.025, 0.05], circle = false) {
+function addRing(amp = [0.025, 0.05], circle = false, shape = null) {   // shape: a ring function of its own (th -> point), used instead
   const hs = [2, 3, 4, 5, 6, 7].sort(() => Math.random() - 0.5).slice(0, 3).map(k => ({ k, a: rand(amp[0], amp[1]), p: rand(0, Math.PI * 2) }));
   L.ringFn = th => {
     const rho = 1 + hs.reduce((n, h) => n + h.a * Math.sin(h.k * th + h.p), 0);
@@ -535,6 +535,7 @@ function addRing(amp = [0.025, 0.05], circle = false) {
     };
   };
   if (circle) L.ringFn = th => ({ x: CX + 322 * Math.cos(th), y: 345 + 322 * Math.sin(th) });   // a perfect circle, its bottom just above the water
+  if (shape) L.ringFn = shape;
   L.ringPts = Array.from({ length: 200 }, (_, i) => L.ringFn(i / 200 * Math.PI * 2));
   addChain(L.ringPts, { x: CX, y: CY }, 1, 40);
   L.items.push({ type: 'ring', pts: L.ringPts });
@@ -860,6 +861,19 @@ const LEVELS = [
       addRing([0, 0], true);
       return setSpawns(ringSpawn('blue'), ringSpawn('red'));
   } },
+  { id: 'oval', name: 'The Oval', noIslands: true, noPatches: true, build() {   // like the Circle but stretched into a running track: a flat bottom and top, round ends, and one small platform in the middle
+      const a = 300, R = 295, cy = 345;                                    // half the length of the flat parts, the radius of the round ends, and the centre height
+      const inside = (x, y) => Math.hypot(x - Math.max(-a, Math.min(a, x)), y) <= R;   // within R of the line down the middle
+      addRing([0, 0], false, th => {                                       // where a ray from the centre at angle th meets the track
+        const dx = Math.cos(th), dy = Math.sin(th);
+        let lo = 0, hi = a + R + 1;
+        for (let i = 0; i < 30; i++) { const m = (lo + hi) / 2; if (inside(m * dx, m * dy)) lo = m; else hi = m; }
+        return { x: CX + lo * dx, y: cy + lo * dy };
+      });
+      addSlab(CX, cy + rand(20, 60), rand(150, 190), 0);
+      const floor = dx => ({ P: { x: CX + dx, y: cy + R - liftGap() }, ang: 0 });   // the cars start on the flat bottom, facing each other
+      return setSpawns(floor(-rand(150, 230)), floor(rand(150, 230)));
+  } },
   { id: 'twin', name: 'Twin Islands', floor: 0.8, walls: 0.5, movers: 0.3, build() {             // two big floating islands, sometimes with a stepping stone between
       for (let i = 0; i < 30; i++) {
         const rxL = rand(130, 200), rxR = rand(130, 200), cxL = rand(240, 380), cxR = rand(900, 1040);
@@ -1064,7 +1078,7 @@ function buildLevel(only) {              // only: rebuild this level type (used 
       if (!def.bare && !def.noIslands && hasNoGround()) { if (addExtraIslands(2, 3) < 2) continue; L.extras.push('extra islands'); }   // no floor at all: add at least two islands
       if (Math.random() < (def.movers || 0)) addMovers();
       if (Math.random() < (def.crumble || 0)) addCrumbling();
-      if (!def.bare) addSurfaces();
+      if (!def.bare && !def.noPatches) addSurfaces();
       lastLevelId = def.id; return;
     }
   }
