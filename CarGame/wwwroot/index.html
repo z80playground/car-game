@@ -130,7 +130,7 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
 <script>
-const VERSION = 40;                                 // bump by one with every change to the game
+const VERSION = 42;                                 // bump by one with every change to the game
 document.getElementById('ver').textContent = 'v' + VERSION;
 const { Engine, Bodies, Body, Composite, Constraint, Events } = Matter;
 
@@ -227,7 +227,7 @@ const scores = { blue: 0, red: 0 };
 let clock = performance.now();                       // the game clock: the timestamp of the frame being processed
 let cars = {};
 let state = 'ready', readyUntil = 0, roundStart = 0, banner = { title: '', sub: '', tag: '' };
-const losers = new Map();
+const losers = new Map(), koKind = {};
 let particles = [], marks = [];
 let waterY = WATER_Y;                                // the water surface; sudden death can raise it
 let sd = null;                                       // sudden death: { kind, start, inset, bodies, bannerUntil }
@@ -409,15 +409,75 @@ function spawnDust(x, y, n, surface = 'normal', o = {}) {
     particles.push({ type: 'dust', x: x + rand(-5, 5), y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life, max: life, r: rand(size[0], size[1]), grow: rand(14, 30), rgb: surfaceRgb(surface) });
   }
 }
+// A puff that rises and swells: smoke, steam or fire.
+function spawnPuff(x, y, rgb, o = {}) {
+  const { r = 9, grow = 22, rise = 50, life = 1.2, alpha = 0.45, vx = 0, vy = 0 } = o, t = life * rand(0.75, 1.25);
+  particles.push({ type: 'puff', x, y, vx: vx + rand(-18, 18), vy: vy + rand(-18, 6), r: r * rand(0.8, 1.25), grow, rise, rgb, alpha, life: t, max: t });
+}
+const ringWave = (x, y, to, life, width = 6, rgb = '255,255,255') => particles.push({ type: 'ring', x, y, to, width, rgb, life, max: life });
+// Something has hit the water (or lava): a crown of droplets, ripples, and a wave that travels along the surface.
+let splashes = [];
+function splash(x, strength) {                   // strength 0..1
+  splashes.push({ x, t: clock, amp: 4 + 15 * strength });
+  if (splashes.length > 14) splashes.shift();
+  const n = Math.round(16 + 64 * strength), y = waterY;
+  if (strength > 0.4 && !particles.some(p => p.type === 'spout' && Math.abs(p.x - x) < 110 && p.life > 0.3)) particles.push({ type: 'spout', x, y, h: 45 + 120 * strength, w: 16 + 26 * strength, lava, life: 0.6, max: 0.6 });
+  for (let i = 0; i < n; i++) {
+    const a = -Math.PI / 2 + rand(-0.95, 0.95), sp = rand(170, 300 + 560 * strength), life = rand(0.7, 1.5);
+    particles.push({ type: 'drop', x: x + rand(-18, 18), y: y - 2, vx: Math.cos(a) * sp * 0.8, vy: Math.sin(a) * sp, r: rand(2.4, 4 + 5 * strength), life, max: life,
+                     color: lava ? pick(['#fff2a0', '#ffd23f', '#ff9f1c', '#ff6b1c']) : pick(['#ffffff', '#d9fbff', '#8fdcf0', '#38c6e0']) });
+  }
+  ringWave(x, y, 60 + 130 * strength, 0.7, 6, lava ? '255,230,130' : '230,252,255');
+  ringWave(x, y, 30 + 70 * strength, 0.5, 4, lava ? '255,170,60' : '160,230,250');
+  if (strength > 0.3) for (let i = 0; i < Math.round(9 * strength); i++) {
+    if (lava) spawnPuff(x + rand(-26, 26), y - 8, '60,40,50', { r: 11, grow: 26, rise: 90, life: 1.5, alpha: 0.4 });       // smoke
+    else spawnPuff(x + rand(-24, 24), y - 6, '235,250,255', { r: 8, grow: 24, rise: 10, life: 0.6, alpha: 0.5, vy: -40 });   // spray
+  }
+}
+// Splash whatever has just crossed the surface.
+function watchSplashes() {
+  const test = (b, r, size) => {
+    const wet = b.position.y + r * 0.5 > waterY;
+    if (wet && b.wet === false && b.position.x > -20 && b.position.x < W + 20) {
+      const vy = Body.getVelocity(b).y;
+      if (vy > 0.8) splash(b.position.x, Math.min(1, size * (0.35 + vy / 14)));
+    }
+    b.wet = wet;
+  };
+  for (const id in cars) {
+    const c = cars[id];
+    for (const b of c.bodies) test(b, 20, 1);
+    for (const w of c.wheels) test(w, c.wheelR, 0.45);
+    if (c.trailer && !c.trailer.gone) test(c.trailer.body, 26, 0.8);
+  }
+  for (const it of L.items) if (it.type === 'ball' && !it.gone) test(it.body, it.r, Math.min(0.8, it.r / 50));
+  for (const sh of shells) if (!sh.gone) test(sh.body, 6, 0.3);
+}
 function updateParticles(dt) {
   for (const p of particles) {
     p.life -= dt;
-    if (p.type === 'flash' || p.type === 'streak' || p.type === 'blast') continue;
+    if (p.type === 'flash' || p.type === 'streak' || p.type === 'blast' || p.type === 'ring' || p.type === 'spout') continue;
     p.x += p.vx * dt; p.y += p.vy * dt;
     if (p.type === 'spark') { p.vy += 900 * dt; p.vx *= Math.pow(0.35, dt); }
     else if (p.type === 'dust') { p.vx *= Math.pow(0.15, dt); p.vy *= Math.pow(0.25, dt); p.vy -= 20 * dt; p.r += p.grow * dt; }
+    else if (p.type === 'puff') { p.vx *= Math.pow(0.2, dt); p.vy *= Math.pow(0.3, dt); p.vy -= p.rise * dt; p.r += p.grow * dt; }
+    else if (p.type === 'drop') { p.vy += 1000 * dt; if (p.vy > 0 && p.y > waterY + 3) p.life = 0; }
+    else if (p.type === 'chunk') { p.vy += 1000 * dt; p.a += p.spin * dt; }
   }
   particles = particles.filter(p => p.life > 0);
+  if (particles.length > MAX_PARTICLES) particles = particles.slice(-MAX_PARTICLES);   // the oldest go first
+}
+const MAX_PARTICLES = 900;
+const puffArt = new Map();                       // one soft round sprite per colour, drawn at any size
+function puffSprite(rgb) {
+  let c = puffArt.get(rgb);
+  if (!c) {
+    c = document.createElement('canvas'); c.width = c.height = 64;
+    const x = c.getContext('2d'), g = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+    g.addColorStop(0, `rgba(${rgb},1)`); g.addColorStop(0.55, `rgba(${rgb},0.8)`); g.addColorStop(1, `rgba(${rgb},0)`);
+    x.fillStyle = g; x.fillRect(0, 0, 64, 64); puffArt.set(rgb, c);
+  }
+  return c;
 }
 function drawParticles() {
   ctx.save();
@@ -433,17 +493,43 @@ function drawParticles() {
       ctx.globalCompositeOperation = 'lighter';
       ctx.globalAlpha = Math.min(1, k * 1.5); ctx.strokeStyle = p.color; ctx.lineWidth = 2.5; ctx.lineCap = 'round';
       ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x - p.vx * 0.03, p.y - p.vy * 0.03); ctx.stroke();
-    } else if (p.type === 'dust') {
+    } else if (p.type === 'dust' || p.type === 'puff') {
       ctx.globalCompositeOperation = 'source-over';
-      ctx.fillStyle = `rgba(${p.rgb},${(0.5 * k).toFixed(3)})`;
-      ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 7); ctx.fill();
+      ctx.globalAlpha = p.type === 'dust' ? 0.72 * k : p.alpha * Math.min(1, k * 1.6);
+      const r = p.r * 1.25;
+      ctx.drawImage(puffSprite(p.rgb), p.x - r, p.y - r, r * 2, r * 2);
+    } else if (p.type === 'ring') {
+      ctx.globalCompositeOperation = 'source-over';
+      const r = p.to * (1 - k * k * k);
+      ctx.strokeStyle = `rgba(${p.rgb},${(0.85 * k).toFixed(3)})`; ctx.lineWidth = Math.max(1, p.width * k);
+      ctx.beginPath(); ctx.ellipse(p.x, p.y, r, r * (p.y >= waterY - 4 ? 0.22 : 1), 0, 0, TAU); ctx.stroke();
+    } else if (p.type === 'spout') {                                  // a column that leaps up and falls back
+      ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = Math.min(1, k * 2);
+      const h = p.h * Math.sin(Math.PI * Math.min(1, (1 - k) * 0.95 + 0.04)), w = p.w * (0.6 + 0.8 * (1 - k));
+      ctx.fillStyle = vGrad(p.y - h, p.y, p.lava ? ['#fff2a0', '#ffb52e', '#ff6b1c'] : ['#ffffff', 'rgba(170,232,248,0.95)', 'rgba(56,198,224,0.85)']);
+      ctx.beginPath(); ctx.moveTo(p.x - w * 1.9, p.y + 6);               // a ragged crown of tongues, tallest in the middle
+      for (const [at, high] of [[-1.25, 0.5], [-0.55, 0.82], [0.05, 1], [0.7, 0.68], [1.3, 0.44]]) {
+        ctx.quadraticCurveTo(p.x + (at - 0.22) * w, p.y - h * high * 0.35, p.x + at * w * 1.15, p.y - h * high);
+        ctx.quadraticCurveTo(p.x + (at + 0.08) * w, p.y - h * high * 0.3, p.x + (at + 0.34) * w, p.y - h * 0.14);
+      }
+      ctx.lineTo(p.x + w * 1.9, p.y + 6); ctx.closePath(); ctx.fill();
+    } else if (p.type === 'drop') {
+      ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = Math.min(1, k * 2.5);
+      ctx.strokeStyle = p.color; ctx.lineCap = 'round'; ctx.lineWidth = p.r * 2;
+      ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x - p.vx * 0.012, p.y - p.vy * 0.012); ctx.stroke();
+    } else if (p.type === 'chunk') {
+      ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = Math.min(1, k * 2.5);
+      ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.a);
+      ctx.beginPath(); ctx.moveTo(-p.r, -p.r * 0.6); ctx.lineTo(p.r * 0.8, -p.r); ctx.lineTo(p.r, p.r * 0.7); ctx.lineTo(-p.r * 0.5, p.r); ctx.closePath();
+      ctx.fillStyle = p.color; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 1.5; ctx.stroke();
+      ctx.restore();
     } else if (p.type === 'text') {
       ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = Math.min(1, k * 2);
       ctx.font = '800 30px "Segoe UI", Arial, sans-serif'; ctx.textAlign = 'center'; ctx.lineWidth = 6; ctx.lineJoin = 'round'; ctx.strokeStyle = 'rgba(0,0,0,0.6)';
       ctx.strokeText(p.text, p.x, p.y); ctx.fillStyle = p.color; ctx.fillText(p.text, p.x, p.y);
     } else if (p.type === 'blast') {
       ctx.globalCompositeOperation = 'lighter';
-      const r = 40 + (1 - k) * 240, g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
+      const r = 60 + (1 - k) * 280, g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
       g.addColorStop(0, `rgba(255,240,180,${k})`); g.addColorStop(0.5, `rgba(255,140,40,${(0.6 * k).toFixed(3)})`); g.addColorStop(1, 'rgba(255,60,0,0)');
       ctx.fillStyle = g; ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, 7); ctx.fill();
     } else if (p.type === 'gust') {
@@ -472,6 +558,12 @@ function drawMarks(now) {
   ctx.save(); ctx.lineCap = 'round'; ctx.lineWidth = 4;
   marks = marks.filter(m => now - m.t < MARK_LIFE);
   for (const m of marks) {
+    if (m.scorch) {
+      ctx.save(); ctx.translate(m.x, m.y); ctx.rotate(m.ang); ctx.scale(1, 0.28);
+      ctx.globalAlpha = Math.min(1, 2 * (1 - (now - m.t) / MARK_LIFE));
+      ctx.drawImage(puffSprite('20,12,18'), -m.r, -m.r, m.r * 2, m.r * 2);
+      ctx.restore(); continue;
+    }
     ctx.strokeStyle = `rgba(${m.rgb},${(0.5 * (1 - (now - m.t) / MARK_LIFE)).toFixed(3)})`;
     ctx.beginPath(); ctx.moveTo(m.x1, m.y1); ctx.lineTo(m.x2, m.y2); ctx.stroke();
   }
@@ -1371,7 +1463,7 @@ function carsOverlapTerrain() {
 const removeCar = c => Composite.remove(engine.world, [...(c.hammer ? [c.hammer.body] : []), ...c.bodies, ...c.wheels, ...c.axles, ...(c.hinges || []), ...(c.trailer ? [c.trailer.body, ...c.trailer.wheels, ...c.trailer.cons, c.trailer.hitch, ...(c.trailer.bomb ? [c.trailer.bomb] : [])] : [])]);
 function newRound() {
   losers.clear();
-  particles = []; marks = [];
+  particles = []; marks = []; splashes = []; hitStopUntil = 0; fxAcc = 0; for (const k in koKind) delete koKind[k];
   slow = null; timeScale = 1; shake = 0; overInfo = null; pendingWinner = null;
   sd = null; waterY = WATER_Y;
   fadeIn = celebrate ? { color: CARS[celebrate.id].color, start: clock } : null;   // fade back from the winner's colour
@@ -1435,6 +1527,12 @@ function newRound() {
 function lose(id, kind) {
   if (state !== 'playing' || losers.has(id)) return;
   losers.set(id, REASONS[kind](CARS[id].name));
+  koKind[id] = kind;
+  const hp = cars[id].head.position, at = { x: Math.max(90, Math.min(W - 90, hp.x)), y: Math.max(110, Math.min(waterY - (kind === 'head' ? 40 : 125), hp.y - 46)) };   // dunkings: high above the splash
+  if (kind === 'head') { popup(hp.x + (hp.x > W / 2 ? -110 : 110), hp.y + 6, 'KER-POW!', '#ffe066', 900, 32);   // beside the head, clear of the banner when the camera zooms in
+    ringWave(hp.x, hp.y, 70, 0.4, 9, '255,246,180'); }
+  if (kind === 'water') popup(at.x, at.y, 'SPLOOSH!', '#d9fbff', 1100, 44);
+  if (kind === 'lava') popup(at.x, at.y, 'SIZZLE!', '#ffd23f', 1100, 44);
   if (kind === 'head') sfx.bump(cars[id].head.position.x);
   if (kind === 'head' || kind === 'bomb') {    // sparks fly from the damaged head, which turns red
     const h = cars[id].head.position;
@@ -1449,10 +1547,11 @@ function resolveRound() {
   if (state !== 'playing' || losers.size === 0) return;
   state = 'over';
   overAt = clock;
-  const bumped = [...losers.keys()].find(id => cars[id].hurt) || null;
-  if (bumped) slow = { start: clock, ms: 1500 };                    // slow motion on a head bump
-  // The sequence after a knockout: a live aftermath (in slow motion for a head bump), then the colour fade, then the next round.
-  overInfo = { focusId: bumped, fadeStart: overAt + END.afterMs };
+  const bumped = [...losers.keys()].find(id => cars[id].hurt) || null, dunked = [...losers.keys()].find(id => koKind[id] === 'water' || koKind[id] === 'lava') || null;
+  if (bumped) { slow = { start: clock, ms: 1500 }; hitStopUntil = clock + 90; }   // a split-second freeze on the hit, then slow motion
+  else if (dunked) slow = { start: clock, ms: 1100 };
+  // The sequence after a knockout: a live aftermath (in slow motion for a head bump or a dunking), then the colour fade, then the next round.
+  overInfo = { focusId: bumped || dunked, zoom: bumped ? 2.2 : 1.6, fadeStart: overAt + END.afterMs };
   overInfo.endAt = overInfo.fadeStart + END.fadeMs;
   if (losers.size === 1) {
     const [loserId, why] = [...losers][0];
@@ -1503,6 +1602,8 @@ function onLanding(pair) {
   if (impact > 5) spawnDust(hit.x, hit.y, Math.min(26, Math.round(5 + impact * 1.3)), surface, { speed: [40, 120 + impact * 10] });
   if (impact > 8) shake = Math.min(18, shake + (impact - 8) * 1.2);
   if (impact > 11) car.grimaceUntil = clock + 700;
+  if (impact > 5.5 && !(car.squash && clock - car.squash.t < 120)) car.squash = { t: clock, a: Math.min(0.13, (impact - 5) * 0.018) };
+  if (impact > 10) ringWave(hit.x, hit.y - 3, 26 + impact * 2.5, 0.28, 4, '255,240,215');
 }
 
 const softProp = b => b.label === 'prop' && b.propKind !== 'rock';      // a ball bonking a head is harmless; a falling rock is not
@@ -2308,8 +2409,18 @@ function drawTurret(c) {                                             // in the c
 }
 function blastAt(x, y, radius, killR, kickScale, shakeAmount) {
   particles.push({ type: 'blast', x, y, life: 0.55, max: 0.55 });
-  spawnSparks(x, y); spawnSparks(x, y);
-  spawnDust(x, y, 24, 'normal', { spread: 1.6, speed: [120, 420], size: [8, 16] });
+  const big = radius / 200;
+  ringWave(x, y, radius * 0.95, 0.45, 12, '255,244,214');
+  for (let i = 0; i < 22; i++) {                                     // debris: earth, stones and a few bits of metal
+    const a = Math.random() * TAU, sp = rand(140, 520) * big, life = rand(0.8, 1.6);
+    particles.push({ type: 'chunk', x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 260, a, spin: rand(-12, 12), r: rand(4.5, 11) * Math.sqrt(big), color: pick(['#8a4a30', '#5a3040', '#b0765c', '#52b83f', '#aab4cc', '#353951']), life, max: life });
+  }
+  for (let i = 0; i < 14; i++) { const a = Math.random() * TAU, d = rand(0, 34) * big; spawnPuff(x + Math.cos(a) * d, y + Math.sin(a) * d, pick(['255,224,120', '255,150,50', '230,80,30']), { r: 27 * big, grow: 70, rise: 40, life: 0.5, alpha: 0.95, vx: Math.cos(a) * 130, vy: Math.sin(a) * 130 }); }   // the fireball
+  for (let i = 0; i < 9; i++) spawnPuff(x + rand(-30, 30), y + rand(-20, 14), '62,52,66', { r: 21 * big, grow: 30, rise: 60, life: 1.6, alpha: 0.4 });   // thin smoke, so heads still show through
+  spawnSparks(x, y);
+  spawnDust(x, y, 16, 'normal', { spread: 1.6, speed: [120, 420], size: [8, 16] });
+  const g = groundBelow(x, y - 30);
+  if (g && g.y - y < radius * 0.35 && g.y < waterY) marks.push({ scorch: true, x, y: g.y + 3, ang: g.ang, r: radius * 0.34, t: clock });
   particles.push({ type: 'text', x, y: y - 30, vx: 0, vy: -60, text: 'BOOM!', color: '#ffd23f', life: 1.1, max: 1.1 });
   shake = Math.max(shake, shakeAmount);
   for (const id in cars) {
@@ -2443,7 +2554,7 @@ function updateCamera(dt) {
   const over = state === 'over';
   if (slow && overInfo && overInfo.focusId) {         // slow-motion head bump: punch in on the damaged head
     const h = cars[overInfo.focusId].head.position, kz = 1 - Math.exp(-3 * dt), kp = 1 - Math.exp(-6 * dt);
-    cam.z += (2.2 - cam.z) * kz;
+    cam.z += (overInfo.zoom - cam.z) * kz;
     cam.x += (h.x - cam.x) * kp; cam.y += (h.y - cam.y) * kp;
     const hw = W / (2 * cam.z), hh = H / (2 * cam.z);
     cam.x = Math.max(hw, Math.min(W - hw, cam.x)); cam.y = Math.max(hh, Math.min(H - hh, cam.y));
@@ -3022,6 +3133,11 @@ function carOutline() {
   ctx.lineTo(22, -11); ctx.quadraticCurveTo(27, -15.5, 35, -15.5); ctx.quadraticCurveTo(58, -15, 62, -6);
   ctx.lineTo(62, 4); ctx.quadraticCurveTo(61, 10, 54, 10); ctx.lineTo(-56, 10); ctx.quadraticCurveTo(-62, 10, -62, 3); ctx.closePath();
 }
+function squashNow(c) {
+  if (!c.squash) return 0;
+  const age = clock - c.squash.t;
+  return age < 0 || age > 450 ? 0 : c.squash.a * Math.exp(-age / 120) * Math.cos(age / 48);
+}
 const paint = def => vGrad(-16, 10, [def.light, def.color, def.color, def.dark]);
 function drawWings(c) {                                          // a pair of white wings on the roof, beating when the car is in the air
   const air = (c.airTime || 0) > TUNE.airDelay, fl = air ? Math.sin(clock / 55) * 0.6 : 0.15 + 0.06 * Math.sin(clock / 350);
@@ -3065,6 +3181,9 @@ function drawCar(c) {
   ctx.translate(body.position.x, body.position.y); ctx.rotate(body.angle);
   ctx.translate(c.off.x, c.off.y); ctx.scale(c.flipX * c.carScale, c.carScale);
   ctx.lineJoin = 'round';
+
+  const sq = squashNow(c);                                       // a heavy landing squashes the bodywork and it springs back (art only)
+  if (sq) { ctx.translate(0, 10); ctx.scale(1 + sq * 0.55, 1 - sq); ctx.translate(0, -10); }
 
   if (c.tank) drawTurret(c);
   drawHead(c);                                                   // drawn before the body so the cockpit hides the neck
@@ -3154,10 +3273,21 @@ function drawShadows() {
     ctx.restore();
   }
 }
+// How far the splashes have pushed the surface up or down at x: rings of waves spreading out and dying away.
+function surfaceBump(x, now) {
+  let dy = 0;
+  for (const s of splashes) {
+    const age = (now - s.t) / 1000;
+    if (age < 0 || age > 1.6) continue;
+    const d = Math.abs(x - s.x), front = d - age * 190;
+    dy += s.amp * Math.exp(-2.4 * age) * (Math.cos(front / 17) * Math.exp(-front * front / 2600) + 0.8 * Math.exp(-d * d / 900) * Math.cos(age * 13));
+  }
+  return dy;
+}
 function drawWater(now, y) {
   if (lava) return drawLava(now, y);
   const wave = (dy, amp, len, t, fill, line) => {
-    const at = x => y + dy + Math.sin(x / len + t) * amp + Math.sin(x / (len * 0.43) - t) * amp * 0.4;
+    const at = x => y + dy + Math.sin(x / len + t) * amp + Math.sin(x / (len * 0.43) - t) * amp * 0.4 + surfaceBump(x, now);
     ctx.beginPath(); ctx.moveTo(0, H + 10); for (let x = 0; x <= W; x += 10) ctx.lineTo(x, at(x)); ctx.lineTo(W, H + 10); ctx.closePath();
     ctx.fillStyle = fill; ctx.fill();
     if (line) { ctx.beginPath(); for (let x = 0; x <= W; x += 10) ctx.lineTo(x, at(x)); ctx.strokeStyle = line; ctx.lineWidth = 3; ctx.stroke(); }
@@ -3179,12 +3309,12 @@ function drawLava(now, y) {                                          // boiling 
   glow.addColorStop(0, 'rgba(255,120,20,0)'); glow.addColorStop(1, 'rgba(255,120,20,0.35)');
   ctx.fillStyle = glow; ctx.fillRect(0, y - 70, W, 70);
   ctx.beginPath(); ctx.moveTo(0, H); ctx.lineTo(0, y);
-  for (let x = 0; x <= W; x += 10) ctx.lineTo(x, y + Math.sin(x * 0.045 + now / 500) * 4 + Math.sin(x * 0.11 - now / 230) * 2);
+  for (let x = 0; x <= W; x += 10) ctx.lineTo(x, y + Math.sin(x * 0.045 + now / 500) * 4 + Math.sin(x * 0.11 - now / 230) * 2 + surfaceBump(x, now));
   ctx.lineTo(W, H); ctx.closePath();
   const g = ctx.createLinearGradient(0, y, 0, H);
   g.addColorStop(0, '#ffd23f'); g.addColorStop(0.25, '#ff7a1a'); g.addColorStop(1, '#a31510');
   ctx.fillStyle = g; ctx.fill();
-  ctx.beginPath(); for (let x = 0; x <= W; x += 10) ctx.lineTo(x, y + Math.sin(x * 0.045 + now / 500) * 4 + Math.sin(x * 0.11 - now / 230) * 2);
+  ctx.beginPath(); for (let x = 0; x <= W; x += 10) ctx.lineTo(x, y + Math.sin(x * 0.045 + now / 500) * 4 + Math.sin(x * 0.11 - now / 230) * 2 + surfaceBump(x, now));
   ctx.strokeStyle = '#fff2a0'; ctx.lineWidth = 3; ctx.stroke();                     // the white-hot lip
   const crust = seeded(5);
   for (let i = 0; i < 16; i++) {                                     // dark plates of cooling crust, drifting slowly
@@ -3214,6 +3344,8 @@ function outlinedText(text, y, font, fill, outline = 10) {
   ctx.strokeText(text, W / 2, y);
   ctx.fillStyle = fill; ctx.fillText(text, W / 2, y);
 }
+// Text that pops in with a little overshoot when it first appears.
+let shownBanner = null, shownAt = 0;
 function drawBanner(now) {
   ctx.save();
   ctx.textAlign = 'center';
@@ -3226,9 +3358,14 @@ function drawBanner(now) {
     ctx.restore();
     return;
   }
-  outlinedText(banner.title, 150, '800 72px "Segoe UI", Arial, sans-serif', banner.color || '#fff');
-  if (banner.sub) outlinedText(banner.sub, 195, '600 28px "Segoe UI", Arial, sans-serif', '#fff', 6);
-  if (banner.tag) outlinedText(banner.tag, 240, '800 34px "Segoe UI", Arial, sans-serif', '#ffd23f', 7);
+  if (shownBanner !== banner) { shownBanner = banner; shownAt = now; }
+  const k = Math.min(1, Math.max(0, (now - shownAt) / 320)), pop = 1 + 2.7 * Math.pow(k - 1, 3) + 1.7 * Math.pow(k - 1, 2);
+  ctx.save(); ctx.translate(W / 2, 125); ctx.scale(0.4 + 0.6 * pop, 0.4 + 0.6 * pop); ctx.translate(-W / 2, -125);
+  outlinedText(banner.title, 150, '800 72px "Segoe UI", Arial, sans-serif', banner.color || '#fff', 12);
+  ctx.restore();
+  ctx.globalAlpha = k;
+  if (banner.sub) outlinedText(banner.sub, 195 + (1 - k) * 18, '600 28px "Segoe UI", Arial, sans-serif', '#fff', 6);
+  if (banner.tag) outlinedText(banner.tag, 240 + (1 - k) * 30, '800 34px "Segoe UI", Arial, sans-serif', '#ffd23f', 7);
   ctx.restore();
 }
 // Win celebration: the whole screen fades to the winner's colour; at the next round it fades back.
@@ -3245,6 +3382,33 @@ function drawColourFade(now) {
   }
   if (!color) return;
   ctx.save(); ctx.globalAlpha = alpha; ctx.fillStyle = color; ctx.fillRect(0, 0, W, H); ctx.restore();
+  if (celebrate) drawVictory(now);
+}
+// Over the colour fade: a slowly turning sunburst with the winner's car bouncing in the middle of it.
+function drawVictory(now) {
+  const age = Math.max(0, now - celebrate.start), k = Math.min(1, age / 500), pop = Math.max(0.001, 1 + 2.7 * Math.pow(k - 1, 3) + 1.7 * Math.pow(k - 1, 2));
+  const def = CARS[celebrate.id], cy = 460;
+  ctx.save(); ctx.translate(W / 2, cy);
+  ctx.globalAlpha = 0.13 * k; ctx.fillStyle = '#fff';
+  ctx.save(); ctx.rotate(now / 3000);
+  for (let i = 0; i < 14; i++) { ctx.rotate(TAU / 14); ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(1100, -90); ctx.lineTo(1100, 90); ctx.fill(); }
+  ctx.restore();
+  ctx.globalAlpha = 1;
+  glowAt(0, 0, 260 * pop, 'rgba(255,255,255,0.55)', 'rgba(255,255,255,0)');
+  const hop = Math.abs(Math.sin(age / 260)) * 26;
+  ctx.save(); ctx.translate(0, 74); ctx.scale(1, 0.13); glowAt(0, 0, 210 * pop * (1 - hop / 120), 'rgba(20,5,35,0.6)', 'rgba(20,5,35,0)'); ctx.restore();
+  ctx.translate(0, -hop); ctx.scale(2.7 * pop, 2.7 * pop); ctx.rotate(Math.sin(age / 260) * 0.05); ctx.lineJoin = 'round';
+  for (const x of [-44, 44]) { ctx.save(); ctx.translate(x, WHEEL_Y); ctx.rotate(age / 160); drawTyre(WHEEL_R); ctx.restore(); }
+  drawHead({ def, headY: -10 - HEAD_R, headScale: 1, face: 'normal' });
+  drawWindscreen();
+  carOutline(); ctx.fillStyle = paint(def); ctx.fill();
+  ctx.save(); ctx.clip();
+  for (const x of [-44, 44]) disc(x, WHEEL_Y, WHEEL_R + 4.5, def.dark, 'rgba(255,255,255,0.3)', 1.5);
+  ctx.fillStyle = 'rgba(255,255,255,0.92)'; ctx.fillRect(-58, -3.5, 114, 3.5);
+  ctx.restore();
+  carOutline(); ctx.strokeStyle = INK; ctx.lineWidth = 2.8; ctx.stroke();
+  box(-24, -12.5, 46, 4.5, 2, '#2b2440'); box(55, -5.5, 7.5, 8, 3, '#fff3a8', INK, 1.6); box(-62, -7.5, 5, 8, 2, '#ff5a4a', INK, 1.4);
+  ctx.restore();
 }
 function drawSuddenVignette(now) {
   if (!sd || state === 'ready') return;
@@ -3257,7 +3421,11 @@ function draw(now) {
   ctx.setTransform(viewScale, 0, 0, viewScale, 0, 0);
   drawSky(now);
   ctx.save();
-  if (shake > 0.3) ctx.translate(rand(-shake, shake), rand(-shake, shake));
+  if (shake > 0.3) {                                 // a quick judder with a touch of roll, zoomed in just enough to hide the edges
+    const z = 1 + shake / 260;
+    ctx.translate(W / 2 + shake * 0.8 * Math.sin(now * 0.083), H / 2 + shake * 0.8 * Math.cos(now * 0.111));
+    ctx.rotate(shake * 0.0006 * Math.sin(now * 0.067)); ctx.scale(z, z); ctx.translate(-W / 2, -H / 2);
+  }
   ctx.scale(cam.z, cam.z);
   ctx.translate(W / (2 * cam.z) - cam.x, H / (2 * cam.z) - cam.y);
   drawTerrain();
@@ -3329,7 +3497,8 @@ function emitMotionFx() {
 }
 
 /* ---------- main loop ---------- */
-let last = performance.now(), acc = 0;
+let last = performance.now(), acc = 0, fxAcc = 0, hitStopUntil = 0;
+const FX_STEP = 1000 / 60;
 function frame(now, manual) {
   if (testMode && !manual) return;
   clock = now;
@@ -3350,10 +3519,11 @@ function frame(now, manual) {
   const phase = state === 'over' ? overPhase(now) : null;
   if (state === 'playing') aiUpdate(now);
   if (state === 'ready') {
-    if (now >= readyUntil) { state = 'playing'; roundStart = now; sfx.go(); }
+    if (now >= readyUntil) { state = 'playing'; roundStart = now; sfx.go(); popup(W / 2, 210, 'GO!', '#a6ff5a', 700, 96); }
   } else {
     acc += dt * timeScale;
-    while (acc >= STEP) { Engine.update(engine, STEP); acc -= STEP; checkRules(); }
+    while (acc >= STEP && now >= hitStopUntil) { Engine.update(engine, STEP); acc -= STEP; checkRules(); }
+    if (now < hitStopUntil) acc = 0;
   }
   if (state === 'playing' && !sd && now - roundStart > SUDDEN.afterMs) startSuddenDeath();
   if (state === 'playing') collectPickups();
@@ -3363,19 +3533,23 @@ function frame(now, manual) {
   }
 
   if (state !== 'ready') {
-    for (const id in cars) {                      // a bumped head keeps showering sparks for a while
-      const c = cars[id];
-      if (c.sparkUntil && now < c.sparkUntil) {
-        for (let i = 0; i < 2; i++) {
-          const a = Math.random() * Math.PI * 2, sp = rand(60, 300), life = rand(0.5, 1.1);
-          particles.push({ type: 'spark', x: c.head.position.x, y: c.head.position.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 120, life, max: life, color: SPARK_COLORS[(Math.random() * SPARK_COLORS.length) | 0] });
+    for (fxAcc = Math.min(fxAcc + dt * timeScale, 3 * FX_STEP); fxAcc >= FX_STEP; fxAcc -= FX_STEP) {
+      for (const id in cars) {                    // a bumped head keeps showering sparks for a while
+        const c = cars[id];
+        if (c.sparkUntil && now < c.sparkUntil) {
+          for (let i = 0; i < 2; i++) {
+            const a = Math.random() * Math.PI * 2, sp = rand(60, 300), life = rand(0.5, 1.1);
+            particles.push({ type: 'spark', x: c.head.position.x, y: c.head.position.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 120, life, max: life, color: SPARK_COLORS[(Math.random() * SPARK_COLORS.length) | 0] });
+          }
         }
+        if (c.hurt && Math.random() < 0.2) { const p = centreOf(c); spawnPuff(p.x, p.y - 8, '70,62,78', { r: 7, grow: 18, rise: 70, life: 1.1, alpha: 0.35 }); }   // a beaten car smokes
+        if (now < (c.boostUntil || 0)) emitFlames(c);
       }
-      if (now < (c.boostUntil || 0)) emitFlames(c);
+      emitMotionFx();
+      emitWeather();
     }
-    emitMotionFx();
-    emitWeather();
     updateBombs(now);
+    watchSplashes();
   }
   sfx.engines(cars, state); sfx.ambient(roundMod && roundMod.id, now); sfx.muffle(timeScale);
   sfx.music(roundMod && roundMod.id === 'disco' && state !== 'ready' ? 'disco' : null);
