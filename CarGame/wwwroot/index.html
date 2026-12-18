@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Car Game</title>
+<script>try { if (localStorage.getItem('carGameLook') === 'classic') location.replace('classic.html'); } catch (e) { }</script>
 <style>
   html, body { margin: 0; height: 100%; background: #0d1117; color: #fff; font-family: "Segoe UI", Arial, sans-serif; }
   body { display: flex; flex-direction: column; align-items: center; justify-content: center; overflow: hidden; }
@@ -92,7 +93,7 @@
   .tpad button.on { filter: brightness(1.6); transform: scale(0.95); }
   .tpad button.hammer { display: none; font-size: 28px; }
   body.hammerRound .tpad button.hammer { display: block; }
-  #touchToggle { margin-top: 4px; background: #21262d; color: #c9d1d9; border: 1px solid #30363d; border-radius: 8px; padding: 6px 14px; font: 600 14px "Segoe UI", Arial, sans-serif; cursor: pointer; }
+  #touchToggle, #lookToggle { margin-top: 4px; background: #21262d; color: #c9d1d9; border: 1px solid #30363d; border-radius: 8px; padding: 6px 14px; font: 600 14px "Segoe UI", Arial, sans-serif; cursor: pointer; }
   @media (max-width: 520px) { #menuBtns { grid-template-columns: 1fr; } }
   #ver { font: 700 clamp(14px, 1.8vw, 20px)/1 "Segoe UI", Arial, sans-serif; color: #ffd23f; text-shadow: 0 2px 4px #000a; padding-bottom: 6px; user-select: none; }
 </style>
@@ -124,6 +125,7 @@
     <div id="menuKeys"><span style="color:#8fbaff">Blue</span> <b>Z</b> <b>X</b> &nbsp;&nbsp; <span style="color:#ff9a9a">Red</span> <b>,</b> <b>.</b></div>
     <div id="menuHint">First to 5 points wins</div>
     <button id="touchToggle" type="button">Touch buttons: off</button>
+    <button id="lookToggle" class="lookSwitch" type="button">Look: NEW (tap for classic)</button>
   </div>
   <div id="stage">
     <div id="score">
@@ -153,13 +155,14 @@
     <button id="tMute" type="button" title="Mute or unmute (U)">Sound on</button>
     <button id="tTouch" type="button" title="Show on-screen buttons for touchscreens">Touch buttons: off</button>
     <button id="tReset" type="button">Reset</button>
+    <button class="lookSwitch" type="button" title="Swaps the graphics and starts again">Look: NEW (tap for classic)</button>
     <label>Level <span id="levelName">-</span></label>
     <label>Next <select id="nextLevel"><option value="">Random</option></select></label>
   </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
 <script>
-const VERSION = 44;                                 // bump by one with every change to the game
+const VERSION = 45;                                 // bump by one with every change to the game
 document.getElementById('ver').textContent = 'v' + VERSION;
 const { Engine, Bodies, Body, Composite, Constraint, Events } = Matter;
 
@@ -3957,6 +3960,12 @@ for (const c of document.querySelectorAll('.logoCar')) {          // the title p
   drawShowCar(CARS[c.dataset.car], 0.3);
   ctx = main;
 }
+
+/* ---------- the switch between the new look and the classic one (two separate pages; the choice is remembered) ---------- */
+for (const b of document.querySelectorAll('.lookSwitch')) b.addEventListener('click', () => {
+  try { localStorage.setItem('carGameLook', 'classic'); } catch (e) { }
+  location.href = 'classic.html';
+});
 
 window.__game = {
   setScene(v) { sceneRoll = v; },

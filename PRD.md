@@ -268,6 +268,7 @@ Status: describes the game exactly as built so far (version 1.31 - tuned top spe
 
 13.1. A small version number (for example "v6") is shown in yellow beside the "CAR GAME" title on the title page. It goes up by one with every change to the game.
 13.2. The title page plays with physics, using its own small Matter.js world: after 5 seconds every letter of "ISAAC'S CAR GAME", the version number and the two separate cars (blue and red) are released one at a time in a random order and become rigid rounded boxes that drop, tumble, and bounce off the screen edges, the four play buttons and each other, then pile up on the buttons. About 3 seconds after the last one is released and a further 1.5 s lying there, they are taken out of the physics and all spring back to their places with a little overshoot, and the cycle repeats. Closing the menu (to play) clears the title physics completely, so every return to the title page starts afresh from the intact logo. It is switched off for people who ask their device for reduced motion.
+13.3. NEW AND CLASSIC LOOK (version 45). A 'Look' button on the title page and in the tune-up panel swaps between the new look (index.html) and the classic game (classic.html), which is version 39 as it was before the new look, with its old graphics, screens and effects. The choice is remembered in the browser. Swapping reloads the game, so a match in progress is lost. The rest of this document describes the new look; the two are separate files, so a change to the rules or physics must be made in both.
 
 ## 14. Touch Controls
 
