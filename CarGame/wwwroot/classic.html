@@ -136,7 +136,7 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
 <script>
-const VERSION = 47;                                 // bump by one with every change to the game
+const VERSION = 48;                                 // bump by one with every change to the game
 document.getElementById('ver').textContent = 'v' + VERSION;
 const { Engine, Bodies, Body, Composite, Constraint, Events } = Matter;
 
@@ -166,6 +166,7 @@ const ROUND_MODS = [
   { id: 'teensy', name: 'TEENSY CARS!', carScale: 0.5 },
   { id: 'bomb', name: 'BOMB TRAILERS!' },
   { id: 'square', name: 'SQUARE WHEELS!' },
+  { id: 'egg', name: 'EGG-SHAPED WHEELS!' },
   { id: 'giant', name: 'GIANT CARS!', carScale: 2 },
   { id: 'three', name: 'BENDY THREE-WHEELERS!' },
   { id: 'mirror', name: 'MIRROR MADNESS! CONTROLS REVERSED' },
@@ -205,7 +206,7 @@ const FLY_EXTRA = 4;   // flying cars are in the draw this many extra times, so 
 const TRACTOR_EXTRA = 4;   // tractors are in the draw this many extra times too
 const TANK_EXTRA = 2;      // and tanks a couple of extra times
 const WALK_EXTRA = 3;      // and walking legs three extra times
-const MOD_POOL = [...ROUND_MODS, ...Array.from({ length: FLY_EXTRA }, () => ROUND_MODS.find(m => m.id === 'fly')), ...Array.from({ length: TRACTOR_EXTRA }, () => ROUND_MODS.find(m => m.id === 'tractor')), ...Array.from({ length: TANK_EXTRA }, () => ROUND_MODS.find(m => m.id === 'tank')), ...Array.from({ length: WALK_EXTRA }, () => ROUND_MODS.find(m => m.id === 'walk'))];
+const MOD_POOL = [...ROUND_MODS, ...Array.from({ length: 2 }, () => ROUND_MODS.find(m => m.id === 'egg')), ...Array.from({ length: FLY_EXTRA }, () => ROUND_MODS.find(m => m.id === 'fly')), ...Array.from({ length: TRACTOR_EXTRA }, () => ROUND_MODS.find(m => m.id === 'tractor')), ...Array.from({ length: TANK_EXTRA }, () => ROUND_MODS.find(m => m.id === 'tank')), ...Array.from({ length: WALK_EXTRA }, () => ROUND_MODS.find(m => m.id === 'walk'))];
 const pickMod = () => { for (let i = 0; i < 6; i++) { const m = pick(MOD_POOL); if (!m.rain || Math.random() < 0.3) return m; } return pick(MOD_POOL.filter(m => !m.rain)); };
 const WIND_ACCEL = 0.0005;        // gale strength (px per ms squared; gravity is about 0.00135)
 
@@ -1104,10 +1105,12 @@ function buildLevel(only) {              // only: rebuild this level type (used 
 }
 
 /* ---------- car construction ---------- */
+// An egg outline about the middle of a wheel of radius r: longer than it is tall, fat at one end and pointed at the other.
+const eggShape = r => Array.from({ length: 24 }, (_, i) => { const t = i / 24 * Math.PI * 2; return { x: 1.2 * r * Math.cos(t), y: 0.92 * r * Math.sin(t) * (1 - 0.16 * Math.cos(t)) }; });
 // Options: scale (wheel size), headScale, carScale (the whole car: teensy cars), square (square wheels), trailer ('caravan' or 'bomb').
 function buildCar(id, P0, ang, o = {}) {
   if (o.threeWheel) return buildCar3(id, P0, ang);
-  const { scale = 1, headScale = 1, carScale: K = 1, square = false, trailer = null } = o;
+  const { scale = 1, headScale = 1, carScale: K = 1, square = false, egg = false, trailer = null } = o;
   const def = CARS[id], d = def.dir;
   const filter = { group: def.group };           // parts of one car, and anything it tows, never collide with each other
   const k = v => v * K;                          // design units -> world units
@@ -1128,7 +1131,7 @@ function buildCar(id, P0, ang, o = {}) {
   const off = { x: -body.position.x, y: -body.position.y };
 
   // A square wheel's side is 0.88 of a round wheel's diameter/2 either way, but its corners reach further than its sides.
-  const Rd = WHEEL_R * scale, half = square ? 0.88 * Rd : Rd, reach = square ? half * Math.SQRT2 : Rd;
+  const Rd = WHEEL_R * scale, half = square ? 0.88 * Rd : egg ? 0.92 * Rd : Rd, reach = square ? half * Math.SQRT2 : egg ? 1.2 * Rd : Rd;
   const WX = o.tall ? 62 : o.wide ? WIDE_WX : 44;                                    // tall suspension: a longer wheelbase, and the wheels hang well below the body on struts
   const wy = o.tall ? Rd + 16 : Math.max(WHEEL_Y, reach - 8);     // wheel tops stay below the bonnet however big or square the wheels are
   const cs = Math.cos(ang), sn = Math.sin(ang);
@@ -1151,7 +1154,9 @@ function buildCar(id, P0, ang, o = {}) {
       collisionFilter: filter, label: 'wheel'
     };
     const w = square ? Bodies.rectangle(pos.x, pos.y, 2 * k(half), 2 * k(half), { ...props, angle: ang, chamfer: { radius: k(3) } })
+                     : egg ? Bodies.fromVertices(pos.x, pos.y, [eggShape(k(Rd))], props)
                      : Bodies.circle(pos.x, pos.y, k(Rw), props);
+    if (egg) { w.egg = true; w.rad = k(Rd); Body.setAngle(w, ang + wi * Math.PI); }     // pointed ends opposite ways, so the car really waddles
     if (tractor) { w.rad = k(Rw); w.undriven = !rear; w.lx = wx; }                // lx: which end of the car this wheel is at
     axles.push(Constraint.create({
       // Matter measures pointA in the body's orientation at creation time, so rotate it to the spawn slope.
@@ -1397,7 +1402,7 @@ function newRound() {
   if (wideNow) nextWideRound = roundNo + randInt(6, 10);
   const opts = {
     scale: roundMod && roundMod.wheelScale || 1, headScale: roundMod && roundMod.headScale || 1, carScale: roundMod && roundMod.carScale || 1,
-    tall: !!roundMod && roundMod.id === 'stilts', hammer: !!roundMod && roundMod.id === 'hammer', wide: wideNow, square: !!roundMod && roundMod.id === 'square', tractor: !!roundMod && roundMod.id === 'tractor', threeWheel: !!roundMod && roundMod.id === 'three', trailer: roundMod ? ({ caravan: 'caravan', bomb: 'bomb' })[roundMod.id] || null : null
+    tall: !!roundMod && roundMod.id === 'stilts', hammer: !!roundMod && roundMod.id === 'hammer', wide: wideNow, square: !!roundMod && roundMod.id === 'square', egg: !!roundMod && roundMod.id === 'egg', tractor: !!roundMod && roundMod.id === 'tractor', threeWheel: !!roundMod && roundMod.id === 'three', trailer: roundMod ? ({ caravan: 'caravan', bomb: 'bomb' })[roundMod.id] || null : null
   };
   trailerLen = opts.trailer ? 180 : 0; spawnK = opts.carScale;
   spawnEndX = opts.threeWheel ? 100 : 62; spawnWheelX = opts.threeWheel ? [84, 0, -84] : opts.tall ? [62, -62] : opts.wide ? [WIDE_WX, -WIDE_WX] : [44, -44];
@@ -2649,6 +2654,18 @@ function drawSdWalls(inset) {
     ctx.fillStyle = '#ffd23f'; ctx.fillRect(inset + 2, y, 10, 14); ctx.fillRect(W - 12 - inset, y, 10, 14);
   }
 }
+// An egg for a wheel: speckled shell, with the yolk showing at the axle. It is drawn from the body's own outline.
+function drawEggWheel(w) {
+  const { x, y } = w.position, v = w.vertices;
+  ctx.save();
+  ctx.beginPath(); v.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)); ctx.closePath();
+  ctx.fillStyle = '#fff1d0'; ctx.fill(); ctx.lineJoin = 'round'; ctx.lineWidth = 4; ctx.strokeStyle = '#3a2a2a'; ctx.stroke();
+  ctx.translate(x, y); ctx.rotate(w.angle);
+  const r = w.rad, dot = (dx, dy, size, c) => { ctx.fillStyle = c; ctx.beginPath(); ctx.arc(dx * r, dy * r, size * r, 0, Math.PI * 2); ctx.fill(); };
+  for (const [dx, dy, size] of [[0.7, 0.2, 0.09], [-0.65, -0.35, 0.11], [-0.2, 0.6, 0.07], [0.3, -0.58, 0.08], [-0.8, 0.2, 0.06]]) dot(dx, dy, size, '#c9985f');
+  dot(0, 0, 0.42, '#ffb81f'); dot(-0.12, -0.12, 0.14, '#fff2a8'); dot(0, 0, 0.1, '#3a2a2a');
+  ctx.restore();
+}
 function drawWheel(w, r, square) {
   if (w.burst) {                                                // a burst tyre is just the silver hub, bent so it is not quite round
     r *= 0.55;
@@ -2664,6 +2681,7 @@ function drawWheel(w, r, square) {
   if (w.burnt) return drawStumps(w, r);
   if (w.walk) return drawWalkLegs(w, r);
   if (w.legs) return drawLegs(w, r);
+  if (w.egg) return drawEggWheel(w);
   ctx.save();
   ctx.translate(w.position.x, w.position.y); ctx.rotate(w.angle);
   if (square) {                                                 // square wheel: r is half its side
