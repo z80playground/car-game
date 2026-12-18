@@ -5,7 +5,7 @@ Status: describes the game exactly as built so far (version 1.31 - tuned top spe
 ## 1. Platform and Delivery
 
 1.1. The game runs in a web browser as a single HTML page (`CarGame/wwwroot/index.html`).
-1.2. The graphics are drawn on an HTML5 `<canvas>` with an internal resolution of 1280 x 720 (16:9). The canvas scales to fit the browser window while keeping its aspect ratio.
+1.2. The graphics are drawn on an HTML5 `<canvas>` over a 1280 x 720 (16:9) world. The canvas scales to fit the browser window while keeping its aspect ratio, and (version 40) draws at the screen's own resolution on large and high-density screens, up to 2560 x 1440, so the picture stays sharp. All art is drawn by the game's own code. The sky is painted once per theme and the ground that never moves once per round, then reused each frame.
 1.3. The game is hosted in a Visual Studio 2026 solution (`car-game.slnx`) containing one ASP.NET Core project (`CarGame`, net10.0). The project only serves static files (`UseDefaultFiles`, `UseStaticFiles`); it has no server-side game logic.
 1.4. The development URL is `http://localhost:5386`.
 1.5. The 2D physics engine is Matter.js 0.19.0, loaded from the cdnjs CDN. An internet connection is therefore needed to load the page.
@@ -93,7 +93,7 @@ Status: describes the game exactly as built so far (version 1.31 - tuned top spe
 ## 4. The Arena and Levels
 
 4.1. Gravity acts on everything, so cars fall when not supported by terrain. Gravity defaults to 35% stronger than the Matter.js default (scale 0.00135 instead of 0.001), so the cars feel heavy. It can be changed live (see 8.6).
-4.2. All terrain is solid and has high friction (2.5). Static terrain never moves. Terrain is drawn as brown ground with a green grass edge. The 1280 x 720 arena always has water along the bottom (see 4.20) and a sky-gradient background.
+4.2. All terrain is solid and has high friction (2.5). Static terrain never moves. Terrain is drawn (version 40) as layered earth with stones, topped with turf that has a hanging fringe, tufts and flowers; floating islands have bare rock underneath, and slimy floors are bright, wet and dripping. The turf's surface is exactly where the collision surface is. The 1280 x 720 arena always has water (or lava) along the bottom (see 4.20). Behind it is a sky with a sun, drifting clouds and three ranges of hills, which zoom less than the arena to give depth: a golden daytime sky normally, a sunset on lava rounds, a dark sky in the slippery storm, and a starry night with a moon in moon gravity. Cars have shaded, outlined paintwork, windscreens, lamps and treaded tyres, and cast a soft shadow on the ground below.
 4.3. Every round is played on a randomly chosen level. Each level type is a basic idea whose details are randomised every time it is built, so no two rounds are alike.
 4.4. A level type is never played twice in a row. Each new round picks randomly from the other 23 types. (The "Next" menu in the tune-up panel can force a type for testing; that choice is exempt from the rule.)
 4.5. If a level cannot be built with valid start positions, another is tried, up to 15 times, then the simplest (The Bowl) is used.
