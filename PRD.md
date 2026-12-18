@@ -192,15 +192,16 @@ Status: describes the game exactly as built so far (version 1.31 - tuned top spe
 
 ## 8. User Interface
 
-8.1. A scoreboard above the canvas shows `Blue 0 - 0 Red`, starting at 0 - 0. Blue is shown in blue and red in red.
+8.1. A scoreboard floats over the top of the picture (above it on an upright phone or tablet): each player's name, five point dots and the score, Blue on the left and Red on the right. It starts at 0 - 0.
 8.2. The scoreboard updates immediately when a point is scored.
-8.3. A line of control hints below the canvas lists the keys for both players.
-8.4. Banner text ("Get ready!", result text) is drawn large and centred near the top of the canvas.
-8.5. The page has a dark background and fills the browser window without scrolling.
+8.3. Key hints for both players appear over the bottom of the picture at the start of the first two rounds of a match, and on the title page. They are hidden when touch buttons are on.
+8.4. Announcements ride in on a slanted ribbon near the top of the picture: 'Get ready!' with the round number, 'MATCH POINT' when a player has 4, the level name and, for a special round, its name stamped on a yellow label; the result ('Blue wins!' with the reason) on a ribbon in the winner's colour; and 'SUDDEN DEATH!' on a red one. Round timing is unchanged.
+8.5. The game fills the browser window (keeping 16:9, with dark bars where the window is a different shape) without scrolling.
 
-8.6. A tune-up panel below the game has mouse sliders, with live value read-outs: Top speed (maximum wheel spin 0.2 to 1.6), Suspension (0 to 1, see 3.12) and Volume, plus Sound, Reset, Level and Next-level controls. The other settings were tuned by hand and are now fixed in the code with no sliders: gravity 0.95x, tyre bounce 0.39, torque 0.66, acceleration 2.4 per second (2.6b), rolling resistance 0 (2.7) and air spin -2 (2.6c). Changes apply immediately. A Reset button restores the built-in defaults.
+8.6. A tune-up panel, opened by the gear button at the top right and closed by that button, Escape or a tap elsewhere (the game keeps running), has mouse sliders, with live value read-outs: Top speed (maximum wheel spin 0.2 to 1.6), Suspension (0 to 1, see 3.12) and Volume, plus Sound, Reset, Level and Next-level controls. The other settings were tuned by hand and are now fixed in the code with no sliders: gravity 0.95x, tyre bounce 0.39, torque 0.66, acceleration 2.4 per second (2.6b), rolling resistance 0 (2.7) and air spin -2 (2.6c). Changes apply immediately. A Reset button restores the built-in defaults.
 8.8. Slider positions are remembered in each player's own browser (local storage) until they change them again, including across reloads. A player who has never moved a slider gets the built-in defaults. Nothing is saved on the server, so the page works from any static host. Only the two slider values (top speed and suspension) are saved; saved values for the removed sliders are ignored (with a units version, currently 2); other tuning values come from the code. Settings saved before the tyre bounce fix have no version, so on load their tyre bounce is halved to keep the car bouncing exactly as it did when it was tuned (for example a saved 0.78 loads as 0.39). The next slider change saves the converted value with the new version.
 8.7. The panel also shows the current level name and has a "Next" menu to force the next round's level type (default: Random).
+8.9. The title page (version 43) is a solid sunset scene with turning sun rays and hills, and shows the two cars drawn as they are in the game. The scoreboard is hidden behind it.
 
 ## 9. Physics Behaviour
 
