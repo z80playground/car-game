@@ -130,7 +130,7 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
 <script>
-const VERSION = 38;                                 // bump by one with every change to the game
+const VERSION = 39;                                 // bump by one with every change to the game
 document.getElementById('ver').textContent = 'v' + VERSION;
 const { Engine, Bodies, Body, Composite, Constraint, Events } = Matter;
 
@@ -198,7 +198,8 @@ const FLY = { hover: 0.62, thrust: 1.5, maxSpeed: 11, drag: 0.996, ceiling: 100,
 const FLY_EXTRA = 4;   // flying cars are in the draw this many extra times, so they come up much more often
 const TRACTOR_EXTRA = 4;   // tractors are in the draw this many extra times too
 const TANK_EXTRA = 2;      // and tanks a couple of extra times
-const MOD_POOL = [...ROUND_MODS, ...Array.from({ length: FLY_EXTRA }, () => ROUND_MODS.find(m => m.id === 'fly')), ...Array.from({ length: TRACTOR_EXTRA }, () => ROUND_MODS.find(m => m.id === 'tractor')), ...Array.from({ length: TANK_EXTRA }, () => ROUND_MODS.find(m => m.id === 'tank'))];
+const WALK_EXTRA = 3;      // and walking legs three extra times
+const MOD_POOL = [...ROUND_MODS, ...Array.from({ length: FLY_EXTRA }, () => ROUND_MODS.find(m => m.id === 'fly')), ...Array.from({ length: TRACTOR_EXTRA }, () => ROUND_MODS.find(m => m.id === 'tractor')), ...Array.from({ length: TANK_EXTRA }, () => ROUND_MODS.find(m => m.id === 'tank')), ...Array.from({ length: WALK_EXTRA }, () => ROUND_MODS.find(m => m.id === 'walk'))];
 const pickMod = () => { for (let i = 0; i < 6; i++) { const m = pick(MOD_POOL); if (!m.rain || Math.random() < 0.3) return m; } return pick(MOD_POOL.filter(m => !m.rain)); };
 const WIND_ACCEL = 0.0005;        // gale strength (px per ms squared; gravity is about 0.00135)
 
