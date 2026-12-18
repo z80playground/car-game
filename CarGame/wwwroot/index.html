@@ -175,7 +175,7 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
 <script>
-const VERSION = 48;                                 // bump by one with every change to the game
+const VERSION = 50;                                 // bump by one with every change to the game
 let look = 'new';                                   // 'new' (improved) or 'snazzy'; the classic look is its own page
 try { if (localStorage.getItem('carGameLook') === 'snazzy') look = 'snazzy'; } catch (e) { }
 const snazzy = () => look === 'snazzy';
@@ -1584,6 +1584,7 @@ function lose(id, kind) {
   if (state !== 'playing' || losers.has(id)) return;
   losers.set(id, REASONS[kind](CARS[id].name));
   koKind[id] = kind;
+  if (snazzy()) { cheerAt = clock; if (kind === 'head' || kind === 'bomb') hitCar(cars[id], 1); if (kind === 'head') hats.push({ x: cars[id].head.position.x, y: cars[id].head.position.y - 12, vx: rand(-160, 160), vy: -520, a: 0, spin: rand(-12, 12), def: CARS[id] }); }
   if (snazzy() && (kind === 'water' || kind === 'lava')) serpent = { x: Math.max(100, Math.min(W - 100, cars[id].head.position.x)), t: clock + 250, burped: false };
   const hp = cars[id].head.position, at = { x: Math.max(90, Math.min(W - 90, hp.x)), y: Math.max(110, Math.min(waterY - (kind === 'head' ? 40 : 125), hp.y - 46)) };   // dunkings: high above the splash
   if (kind === 'head') { popup(hp.x + (hp.x > W / 2 ? -110 : 110), hp.y + 6, 'KER-POW!', '#ffe066', 900, 32);   // beside the head, clear of the banner when the camera zooms in
@@ -2565,7 +2566,7 @@ function showMenu(msg, sub) {
 }
 function startMatch(mode) {
   setMode(mode);
-  scores.blue = scores.red = 0; matchWinner = null;
+  scores.blue = scores.red = 0; matchWinner = null; dmg.blue = dmg.red = 0;
   renderScore(); matchRound = 0;
   document.getElementById('menu').classList.add('hidden');
   menuOn = false; last = performance.now(); updateTouchUi();
@@ -3451,6 +3452,7 @@ function drawCar(c) {
   box(-62, -7.5, 5, 8, 2, '#ff5a4a', INK, 1.4);                                           // tail lamp
   box(-65, 4, 6, 4, 2, '#8a94ad', INK, 1.2);                                              // exhaust pipe
 
+  if (snazzy()) drawDamage(c);
   if (c.wings) drawWings(c);
   if (c.flier) drawProp(c, 68);
   drawShield(c);
@@ -3718,6 +3720,7 @@ function draw(now) {
   }
   ctx.scale(cam.z, cam.z);
   ctx.translate(W / (2 * cam.z) - cam.x, H / (2 * cam.z) - cam.y);
+  if (snazzy()) drawCrowd(now);
   drawTerrain();
   drawMarks(now);
   drawShadows();
@@ -3738,7 +3741,7 @@ function draw(now) {
   ctx.restore();
   if (sd && sd.kind === 'walls') drawSdWalls(sd.inset);
   drawFlakes(now);
-  if (snazzy()) drawLights(now);
+  if (snazzy()) { drawLights(now); drawCritters(now); }
   drawParticles();
   drawPopups();
   ctx.restore();
@@ -3752,14 +3755,17 @@ function draw(now) {
   }
   drawColourFade(now);
   drawSuddenVignette(now);
+  filmReel(now);
+  drawVersus(now);
   drawBanner(now);
+  drawReplay(now);
 }
 
 /* ---------- motion effects: dust, skid marks and speed lines ---------- */
 function emitMotionFx() {
   for (const id in cars) {
     const c = cars[id], v = c.body.velocity, speed = Math.hypot(v.x, v.y);
-    if (snazzy()) { trailStep(c, speed); stuntStep(c); }
+    if (snazzy()) { trailStep(c, speed); stuntStep(c); damageStep(c); }
     if (speed > 10.5) {                                  // speed lines: streaks left hanging in the air behind a fast car
       const ux = v.x / speed, uy = v.y / speed;
       for (let i = speed > 13 ? 2 : 1; i > 0; i--) {
@@ -3859,6 +3865,7 @@ function frame(now, manual) {
   }
   for (const id in cars) cars[id].flipX = cars[id].facing;      // turning round is instant: the car simply swaps to face the other way
   updateParticles(dt * timeScale / 1000);
+  snazzyStep(now, dt * timeScale);
   shake *= Math.exp(-7 * dt / 1000);
   updateCamera(dt / 1000);
   draw(now);
@@ -3964,6 +3971,7 @@ function stuntStep(c) {
   if (c.stunt && clock >= c.stunt.at) {
     const s = c.stunt; c.stunt = null;
     if (c.hurt || Math.cos(a) < 0.3) return;                       // only a landing you drive away from counts
+    cheerAt = clock;
     c.combo = clock - (c.stuntAt || -1e9) < 5000 ? c.combo + 1 : 1; c.stuntAt = clock;
     const p = centreOf(c), name = s.flips ? (s.flips > 1 ? (s.flips > 2 ? 'TRIPLE ' : 'DOUBLE ') : '') + (s.front ? 'FRONTFLIP!' : 'BACKFLIP!') : 'BIG AIR!';
     popup(Math.max(150, Math.min(W - 150, p.x)), Math.max(90, p.y - 80), name + (c.combo > 1 ? '  x' + c.combo : ''), CARS[c.id].light, 1500, 40);
@@ -4031,6 +4039,7 @@ function drawChampion(now) {
     ctx.beginPath(); ctx.moveTo(-56, -54); ctx.lineTo(56, -54); ctx.bezierCurveTo(54, 16, 24, 34, 9, 36); ctx.lineTo(9, 58); ctx.lineTo(34, 70); ctx.lineTo(-34, 70); ctx.lineTo(-9, 58); ctx.lineTo(-9, 36); ctx.bezierCurveTo(-24, 34, -54, 16, -56, -54); ctx.closePath();
     ctx.fillStyle = vGrad(-54, 70, ['#fff3a0', '#ffc21f', '#d98a00']); ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 4; ctx.stroke();
     ctx.textAlign = 'center'; ctx.font = '900 44px "Segoe UI", Arial, sans-serif'; ctx.fillStyle = '#8a5200'; ctx.fillText('1', 0, -4);
+    ctx.setTransform(viewScale, 0, 0, viewScale, 0, 0); drawSulk(now, k);
   }
   ctx.restore();
 }
@@ -4070,9 +4079,9 @@ function showDrivers() {
   for (const b of document.querySelectorAll('#drivers button')) {
     const id = b.dataset.car, cv = b.querySelector('canvas'), main = ctx;
     ctx = cv.getContext('2d'); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, 80, 80);
-    ctx.translate(40, 44); ctx.scale(2.5, 2.5); ctx.translate(10, 20);
+    ctx.translate(40, 44); ctx.scale(2.5, 2.5);
     if (driverOf[id] === 'helmet') { ctx.translate(0, 10 + HEAD_R); const was = look; look = 'new'; drawHead({ def: CARS[id], headY: -10 - HEAD_R, headScale: 1, face: 'normal' }); look = was; }
-    else drawDriver(driverOf[id], CARS[id], 'normal', false);
+    else { ctx.translate(10, 20); drawDriver(driverOf[id], CARS[id], 'normal', false); }
     ctx = main;
     b.querySelector('span').textContent = DRIVER_NAMES[driverOf[id]];
   }
@@ -4085,6 +4094,153 @@ for (const b of document.querySelectorAll('#drivers button')) b.addEventListener
   sfx.ensure(); const [, notes, type] = HORNS[driverOf[id]];
   notes.forEach(([f, d, to], i) => sfx.tone(f, d, { type, to: to || null, gain: 0.14, delay: i * 0.16 }));
 });
+
+/* ---------- more snazz: the crowd, butterflies, flying hats, near misses, the VS card and the TV replay ---------- */
+let cheerAt = -1e9, hats = [], flies = [], reel = [], reelAt = 0, revAt = 0, snazzRound = -1;
+function snazzyStep(now, dt) {
+  if (!snazzy()) return;
+  if (snazzRound !== roundNo) {                      // a new round: tidy up
+    snazzRound = roundNo; hats = []; reel = [];
+    flies = Array.from({ length: 7 }, (_, i) => ({ x: rand(120, W - 120), y: rand(360, 540), vx: 0, vy: 0, hue: i * 53 }));
+  }
+  const t = now / 1000, s = Math.min(dt, 50) / 1000, all = Object.values(cars);
+  for (const f of flies) {                           // butterflies potter about, and get out of the way of cars
+    f.vx += Math.sin(t * 1.3 + f.hue) * 40 * s; f.vy += Math.cos(t * 1.7 + f.hue) * 40 * s + (f.y < 330 ? 60 : f.y > 560 ? -90 : 0) * s;
+    for (const c of all) {
+      const dx = f.x - c.body.position.x, dy = f.y - c.body.position.y, d = Math.hypot(dx, dy) || 1;
+      if (d < 130) { f.vx += dx / d * 900 * s; f.vy += (dy / d * 900 - 300) * s; }
+    }
+    f.vx += (f.x < 80 ? 120 : f.x > W - 80 ? -120 : 0) * s;
+    f.vx *= 1 - 1.5 * s; f.vy *= 1 - 1.5 * s; f.x += f.vx * s; f.y += f.vy * s;
+  }
+  for (const h of hats) { h.vy += 900 * s; h.x += h.vx * s; h.y += h.vy * s; h.a += h.spin * s; }
+  if (state === 'ready' && now > revAt) {            // engines revving on the start line
+    revAt = now + 240;
+    for (const c of all) { const p = c.body.position; spawnPuff(p.x - (c.facing || c.dir) * 66, p.y + 6, '215,215,225', { r: 6, grow: 24, rise: 30, life: 0.6, alpha: 0.55 }); sfx.tone(70 + Math.random() * 40, 0.16, { type: 'sawtooth', to: 150, gain: 0.05, at: p.x }); }
+  }
+  if (state === 'playing') for (const c of all) {    // a very near miss with the water
+    const head = c.head.position.y + c.headR;
+    if (head > waterY - 30 && !c.close) c.close = clock;
+    else if (c.close && clock - c.close > 400 && head < waterY - 90) { c.close = 0; const p = centreOf(c); popup(p.x, p.y - 80, 'PHEW!', '#fff', 1000, 38); sfx.tone(900, 0.35, { to: 300, gain: 0.12, at: p.x }); cheerAt = clock; }
+  }
+}
+// Spectators in balloons, who go wild whenever something happens.
+function drawCrowd(now) {
+  const cheer = clamp01(1 - (clock - cheerAt) / 1800);
+  [[150, 205, '#ff5a5a', '#ffd23f', 'frog'], [430, 120, '#7bd957', '#fff', 'cat'], [860, 135, '#4d8dff', '#ffd23f', 'dino'], [1135, 220, '#c06bff', '#fff', 'robot']].forEach(([bx, by, a, b, who], i) => {
+    const x = bx + Math.sin(now / 2600 + i * 2) * 22, y = by + Math.sin(now / 900 + i) * 6 - cheer * Math.abs(Math.sin(now / 90 + i)) * 16;
+    ctx.save(); ctx.translate(x, y);
+    ctx.strokeStyle = INK; ctx.lineWidth = 1.5; ctx.beginPath(); for (const d of [-1, 1]) { ctx.moveTo(d * 22, 20); ctx.lineTo(d * 11, 52); } ctx.stroke();
+    oval(0, -6, 32, 36, a, 0, INK, 2.5); oval(0, -6, 13, 36, b, 0, null);
+    box(-13, 52, 26, 17, 4, '#a8693a', INK, 2);
+    ctx.save(); ctx.translate(10, 58); ctx.scale(0.85, 0.85); drawDriver(who, i % 2 ? CARS.red : CARS.blue, cheer > 0 ? 'happy' : 'normal', false); ctx.restore();
+    ctx.restore();
+  });
+}
+function drawCritters(now) {
+  if (!volcanic() && !snowy() && !(roundMod && roundMod.id === 'storm')) for (const f of flies) {
+    const w = 7 * Math.abs(Math.sin(now / 70 + f.hue)) + 2, c = 'hsl(' + (f.hue % 360) + ',95%,65%)';
+    for (const d of [-1, 1]) { oval(f.x + d * w * 0.8, f.y - 3, w * 0.8, 6, c, d * 0.5, INK, 1); oval(f.x + d * w * 0.6, f.y + 4, w * 0.55, 4, c, -d * 0.5, INK, 1); }
+    box(f.x - 1.2, f.y - 6, 2.4, 12, 1.2, INK);
+  }
+  for (const h of hats) {
+    ctx.save(); ctx.translate(h.x, h.y); ctx.rotate(h.a);
+    ctx.beginPath(); ctx.arc(0, 0, 15, Math.PI, TAU); ctx.closePath(); ctx.fillStyle = h.def.color; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 2.5; ctx.stroke();
+    box(-17, -2, 34, 5, 2.5, h.def.light, INK, 1.5);
+    ctx.restore();
+  }
+}
+// The last second and a half of every round is filmed, then shown again in slow motion on a little telly.
+function filmReel(now) {
+  if (!snazzy()) return;
+  if (!(state === 'playing' || state === 'over' && now - overAt < 500) || now - reelAt < 50) return;
+  reelAt = now;
+  let f = reel.length >= 30 ? reel.shift() : document.createElement('canvas');
+  if (f.width !== 384) { f.width = 384; f.height = 216; }
+  f.getContext('2d').drawImage(canvas, 0, 0, 384, 216);
+  reel.push(f);
+}
+function drawReplay(now) {
+  if (!snazzy() || state !== 'over' || !overInfo || now - overAt < 700 || reel.length < 8) return;
+  const age = now - overAt - 700, i = Math.floor(age / 80) % (reel.length + 8), k = easeBack(clamp01(age / 350));
+  ctx.save();
+  ctx.translate(-420 + 440 * k, H - 262);
+  box(-4, -4, 392, 224, 12, '#fff', INK, 4);
+  ctx.drawImage(reel[Math.min(i, reel.length - 1)], 0, 0, 384, 216);
+  box(8, 8, 108, 28, 14, 'rgba(10,10,30,0.75)');
+  if (Math.floor(now / 350) % 2) disc(24, 22, 6, '#ff3b3b');
+  ctx.fillStyle = '#fff'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.font = '900 16px "Segoe UI", Arial, sans-serif'; ctx.fillText('REPLAY', 36, 23);
+  ctx.restore();
+}
+// Before the first round of a match, the two drivers face off.
+function drawVersus(now) {
+  if (!snazzy() || state !== 'ready' || matchRound !== 1) return;
+  const k = easeBack(clamp01(1 - (readyUntil - now - 850) / 350));
+  ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (const [id, side] of [['blue', -1], ['red', 1]]) {
+    const x = W / 2 + side * (300 + (1 - k) * 700);
+    ctx.save(); ctx.translate(x, 460); glowAt(0, 0, 230, 'rgba(255,255,255,0.6)', 'rgba(255,255,255,0)'); ctx.scale(-side * 2.6, 2.6); drawShowCar(CARS[id], 0.3, 'fierce'); ctx.restore();
+    outlinedTextAt(DRIVER_NAMES[driverOf[id]].toUpperCase(), x, 600, '900 46px "Segoe UI", Arial, sans-serif', CARS[id].light);
+  }
+  ctx.translate(W / 2, 460); ctx.scale(Math.max(0.001, k), Math.max(0.001, k)); ctx.rotate(-0.1);
+  outlinedTextAt('VS', 0, 0, '900 130px "Segoe UI", Arial, sans-serif', '#ffd23f');
+  ctx.restore();
+}
+function outlinedTextAt(text, x, y, font, fill) { ctx.save(); ctx.translate(x - W / 2, 0); outlinedText(text, y, font, fill); ctx.restore(); }
+// The loser of the whole match gets their own little rain cloud.
+function drawSulk(now, k) {
+  const id = celebrate.id === 'blue' ? 'red' : 'blue', x = 1100, y = 600;
+  ctx.save(); ctx.globalAlpha = k;
+  ctx.save(); ctx.translate(x, y); ctx.scale(1.5, 1.5); drawShowCar(CARS[id], 0, 'worried'); ctx.restore();
+  for (let i = 0; i < 14; i++) { const q = (now / 500 + i * 0.37) % 1, rx = x - 70 + i * 10.5; ctx.strokeStyle = '#bfe0ff'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(rx, y - 100 + q * 100); ctx.lineTo(rx - 3, y - 88 + q * 100); ctx.stroke(); }
+  for (const [dx, dy, r] of [[-48, 0, 27], [-14, -16, 36], [28, -8, 32], [56, 4, 22]]) disc(x + dx, y - 112 + dy, r, '#77809a');
+  ctx.restore();
+}
+
+/* ---------- battle damage: cars get more beaten up with every crash, until the next match. Looks only. ---------- */
+const dmg = { blue: 0, red: 0 };                     // 0 is showroom new, 3 is a wreck
+function hitCar(c, amount) {
+  const before = Math.floor(dmg[c.id]);
+  dmg[c.id] = Math.min(3, dmg[c.id] + amount);
+  const p = centreOf(c);
+  for (let i = 0; i < 6 + amount * 6; i++) {          // bits of paint and metal fly off
+    const g = rand(-Math.PI, 0), sp = rand(100, 340), life = rand(0.6, 1.2);
+    particles.push({ type: 'chunk', x: p.x, y: p.y, vx: Math.cos(g) * sp, vy: Math.sin(g) * sp, a: rand(0, TAU), spin: rand(-14, 14), r: rand(2, 5), color: pick([CARS[c.id].color, CARS[c.id].dark, '#aab4cc']), life, max: life });
+  }
+  if (Math.floor(dmg[c.id]) > before) { popup(p.x, p.y - 60, ['CRUNCH!', 'CLANG!', 'WRECKED!'][Math.floor(dmg[c.id]) - 1], '#ffb27a', 800, 32); sfx.tone(210, 0.2, { type: 'square', to: 60, gain: 0.16, at: p.x }); }
+}
+function damageStep(c) {                             // 60 times a second: a sudden change of speed is a crash
+  const v = c.body.velocity;
+  if (state === 'playing' && c.wasV && clock - roundStart > 600) {
+    const jolt = Math.hypot(v.x - c.wasV.x, v.y - c.wasV.y);
+    if (jolt > 3.5 && clock - (c.hitAt || 0) > 700) { c.hitAt = clock; hitCar(c, jolt > 8 ? 0.8 : 0.35); }
+  }
+  c.wasV = { x: v.x, y: v.y };
+  const d = dmg[c.id];
+  if (d >= 2 && Math.random() < (d - 1.6) * 0.08) { const p = centreOf(c); spawnPuff(p.x + (c.facing || c.dir) * 40, p.y - 12, d >= 3 ? '45,40,48' : '150,145,155', { r: 6, grow: 20, rise: 65, life: 1, alpha: 0.45 }); }
+}
+function drawDamage(c) {                             // in the car's own frame, over the bodywork
+  const d = dmg[c.id];
+  if (d < 0.4) return;
+  ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  const line = (pts, colour, w) => { ctx.strokeStyle = colour; ctx.lineWidth = w; ctx.beginPath(); for (let i = 0; i < pts.length; i += 2) i ? ctx.lineTo(pts[i], pts[i + 1]) : ctx.moveTo(pts[0], pts[1]); ctx.stroke(); };
+  line([-50, -8, -39, 4], '#dfe4ee', 1.6); line([-45, -10, -36, 0], '#dfe4ee', 1.2);        // scratches
+  if (d >= 1) {                                       // dents and a sticking plaster
+    for (const [x, y, r] of [[40, -6, 8], [-18, 3, 6]]) { oval(x, y, r, r * 0.7, 'rgba(20,5,35,0.38)', 0.4, null); ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(x, y, r * 0.8, 0.4, 2.4); ctx.stroke(); }
+    ctx.save(); ctx.translate(8, 1); for (const a of [0.6, -0.6]) { ctx.save(); ctx.rotate(a); box(-9, -3, 18, 6, 3, '#f2c89b', INK, 1); ctx.restore(); } ctx.restore();
+  }
+  if (d >= 2) {                                       // a cracked windscreen, soot and a bumper hanging off
+    line([17, -13, 22, -19, 20, -23, 24, -28], INK, 1.3); line([22, -19, 28, -17], INK, 1.3);
+    for (const [x, y, r] of [[50, 0, 11], [55, -8, 7], [-30, -6, 7]]) disc(x, y, r, 'rgba(25,18,30,0.5)');
+    line([50, 9, 64, 13, 70, 22], INK, 7); line([50, 9, 64, 13, 70, 22], '#aab4cc', 4);
+  }
+  if (d >= 3) {                                       // a wreck: a hole, a dangling headlamp and a wonky exhaust
+    shape('#1c1224', [-12, -9, -2, -4, -8, 1, 1, 6, -14, 7, -19, -2], 1.5);
+    line([59, -1, 65, 8], INK, 1.5); disc(66, 11, 4.5, '#fff3a8', INK, 1.5);
+    line([-60, 6, -71, 13], INK, 6); line([-60, 6, -71, 13], '#8a94ad', 3);
+  }
+  ctx.restore();
+}
 
 /* ---------- tune-up panel ---------- */
 const TUNE_DEFAULTS = { ...TUNE };
