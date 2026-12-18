@@ -61,9 +61,13 @@
   .tpad button.on { filter: brightness(1.6); transform: scale(0.95); }
   .tpad button.hammer { display: none; font-size: 28px; }
   body.hammerRound .tpad button.hammer { display: block; }
-  #touchToggle, #lookToggle { margin-top: 4px; background: #21262d; color: #c9d1d9; border: 1px solid #30363d; border-radius: 8px; padding: 6px 14px; font: 600 14px "Segoe UI", Arial, sans-serif; cursor: pointer; }
+  #touchToggle { margin-top: 4px; background: #21262d; color: #c9d1d9; border: 1px solid #30363d; border-radius: 8px; padding: 6px 14px; font: 600 14px "Segoe UI", Arial, sans-serif; cursor: pointer; }
   @media (max-width: 520px) { #menuBtns { grid-template-columns: 1fr; } }
   #ver { font: 700 clamp(14px, 1.8vw, 20px)/1 "Segoe UI", Arial, sans-serif; color: #ffd23f; text-shadow: 0 2px 4px #000a; padding-bottom: 6px; user-select: none; }
+  .looks { display: inline-flex; flex: none; border-radius: 2em; overflow: hidden; border: 2px solid #fff6; }
+  #menu .looks { margin-top: 2px; }
+  .looks button, #tune .looks button { background: #1d2140; color: #c9d1d9; border: 0; border-radius: 0; padding: 7px 14px; font: 700 14px "Segoe UI", Arial, sans-serif; cursor: pointer; }
+  .looks button[aria-pressed="true"], #tune .looks button[aria-pressed="true"] { background: #ffd23f; color: #1d2140; }
 </style>
 </head>
 <body>
@@ -101,7 +105,7 @@
     </div>
     <div id="menuHint">First to 5 points wins</div>
     <button id="touchToggle" type="button">Touch buttons: off</button>
-    <button id="lookToggle" class="lookSwitch" type="button">Look: CLASSIC (tap for new)</button>
+    <div class="looks" role="group" aria-label="Look"><button type="button" data-look="classic">Classic</button><button type="button" data-look="new">Improved</button><button type="button" data-look="snazzy">Extra snazzy</button></div>
   </div>
   <canvas id="c" width="1280" height="720"></canvas>
   <div id="touch">
@@ -125,14 +129,14 @@
     <button id="tMute" type="button" title="Mute or unmute (U)">Sound on</button>
     <button id="tTouch" type="button" title="Show on-screen buttons for touchscreens">Touch buttons: off</button>
     <button id="tReset" type="button">Reset</button>
-    <button class="lookSwitch" type="button" title="Swaps the graphics and starts again">Look: CLASSIC (tap for new)</button>
+    <div class="looks" role="group" aria-label="Look"><button type="button" data-look="classic">Classic</button><button type="button" data-look="new">Improved</button><button type="button" data-look="snazzy">Extra snazzy</button></div>
     <label>Level <span id="levelName">-</span></label>
     <label>Next <select id="nextLevel"><option value="">Random</option></select></label>
   </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
 <script>
-const VERSION = 45;                                 // bump by one with every change to the game
+const VERSION = 47;                                 // bump by one with every change to the game
 document.getElementById('ver').textContent = 'v' + VERSION;
 const { Engine, Bodies, Body, Composite, Constraint, Events } = Matter;
 
@@ -3187,11 +3191,15 @@ for (const l of LEVELS) nextSel.add(new Option(l.name, l.id));
 nextSel.addEventListener('change', () => { forceLevelId = nextSel.value || null; nextSel.blur(); });
 syncTuneUi();
 
-/* ---------- the switch between the new look and the classic one (two separate pages; the choice is remembered) ---------- */
-for (const b of document.querySelectorAll('.lookSwitch')) b.addEventListener('click', () => {
-  try { localStorage.setItem('carGameLook', 'new'); } catch (e) { }
-  location.href = 'index.html';
-});
+/* ---------- the three looks: this page is the classic one; improved and extra snazzy are in index.html. The choice is remembered. ---------- */
+for (const b of document.querySelectorAll('.looks button')) {
+  b.setAttribute('aria-pressed', b.dataset.look === 'classic');
+  b.addEventListener('click', () => {
+    if (b.dataset.look === 'classic') return;
+    try { localStorage.setItem('carGameLook', b.dataset.look); } catch (e) { }
+    location.href = 'index.html';
+  });
+}
 
 window.__game = {
   get L() { return L; }, LEVELS, setForce(id) { forceLevelId = id; }, TUNE, SUDDEN, END, cam, CAM, updateCamera, engine, newRound, checkRules, frame,
