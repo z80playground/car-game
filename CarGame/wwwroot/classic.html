@@ -136,7 +136,7 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
 <script>
-const VERSION = 52;                                 // bump by one with every change to the game
+const VERSION = 54;                                 // bump by one with every change to the game
 document.getElementById('ver').textContent = 'v' + VERSION;
 const { Engine, Bodies, Body, Composite, Constraint, Events } = Matter;
 
@@ -198,6 +198,10 @@ const ROUND_MODS = [
 ];
 const FLY_FLAG_CHANCE = 0.3, FLY_FLAG_MS = 15000;   // a flag is violet and gives a flying car for 15 seconds this often (3 flags in 10)
 const WIDE_WX = 52;   // the wide wheelbase (about once every 8 rounds): wheels sit under the ends of the boot and bonnet instead of 44 px from the middle
+// Getting out of a wheelie: a push that brings the raised end down, as a share of the car's own weight acting at its wheels.
+// ease = no key held, firm = the opposite key held; from/full = the tilt (radians) where it starts and reaches full strength;
+// parked = how long (ms) a car may stand on its end with the same key held before it is tipped back down anyway.
+const RECOVER = { ease: 0.6, firm: 1.1, from: 0.2, full: 0.6, max: 2, damp: 9, parked: 700 };
 const WHEELIE_REACTION = 0.8;   // how much of the drive torque is pushed back on the chassis (1 = full, wheelies easily; lower = fewer wheelies)
 const GLUE = { pull: 9, align: 6, damp: 90, reach: 45, fadeAfter: 20000, fadeOver: 30000, min: 0.2 };       // glue tyres: how hard a wheel on any surface is pulled into it (x gravity), enough to cling to walls and ceilings
 const FLY = { hover: 0.62, thrust: 1.5, maxSpeed: 11, drag: 0.996, ceiling: 100, level: 0.012, pitch: 0.5 };   // flying cars: share of gravity cancelled, thrust (x gravity) along the nose, top speed (px per step), air drag, soft ceiling (px from the top), how fast the car swings to its pitch, and the nose-up pitch (radians) while a key is held
@@ -1573,6 +1577,28 @@ function scanContacts() {
   return { touching, wheelGround, crumbleHits, wheelContact };
 }
 
+// How far a car is tipped up on one end, compared with the ground under it: 0 unless exactly one end is up. The sign is the way it must turn to come down.
+function wheelieTilt(c) {
+  const ends = [c.wheels[0], c.wheels[c.wheels.length - 1]], down = ends.filter(w => touchInfo.wheelContact.has(w));
+  if (down.length === 2) return 0;
+  let ground = 0;                                                        // no wheel down (standing on the boot alone): take the ground as level
+  if (down.length) { const w = down[0], cp = touchInfo.wheelContact.get(w); ground = Math.atan2(w.position.x - cp.x, cp.y - w.position.y); }
+  const tilt = ground - c.body.angle;
+  return Math.atan2(Math.sin(tilt), Math.cos(tilt));
+}
+function stepRecovery(c, dir) {
+  const tilt = c.tilt = wheelieTilt(c), size = Math.abs(tilt);
+  if (size < RECOVER.from || size > RECOVER.max + (c.parked > RECOVER.parked ? 0.2 : 0)) { c.parked = 0; return; }
+  const way = Math.sign(tilt), spin = c.body.angularVelocity;
+  c.parked = (c.parked || 0) > RECOVER.parked || size > 1.2 ? (c.parked || 0) + STEP : 0;   // time spent standing on its end (once that is too long, it is helped all the way down)
+  if (dir === way && c.parked <= RECOVER.parked) return;                // still holding the key that lifted it: the wheelie is theirs to enjoy (or regret)
+  const all = [...c.bodies, ...c.wheels], mass = all.reduce((m, b) => m + b.mass, 0);
+  const arm = Math.hypot(c.wheels[0].position.x - c.wheels[c.wheels.length - 1].position.x, c.wheels[0].position.y - c.wheels[c.wheels.length - 1].position.y) / 2;
+  const strength = (dir !== 0 ? RECOVER.firm : RECOVER.ease) * Math.min(1, (size - RECOVER.from) / (RECOVER.full - RECOVER.from));
+  const push = mass * TUNE.gravity * arm * strength * Math.max(0, 1 - Math.max(0, spin * way) * RECOVER.damp);   // less push the faster it is already falling, so it does not slam down
+  for (const b of c.bodies) b.torque += way * push / c.bodies.length;
+}
+
 function startSuddenDeath() {
   sd = { kind: lava ? (Math.random() < 0.7 ? 'water' : 'walls') : pick(['water', 'walls']), start: clock, inset: 12, bannerUntil: clock + 2800, bodies: [] };
   sfx.siren();
@@ -1698,12 +1724,13 @@ Events.on(engine, 'beforeUpdate', () => {
         if (!w.undriven && dir * w.angularVelocity < TUNE.maxSpin * (boosted ? 1.4 : 1) * (c.spinMul || 1) * (w.burnt ? 0.25 : 1)) {
           const t = dir * TUNE.torque * c.throttle * c.torqueMul * (boosted ? 1.8 : 1) * (w.burst ? 0.5 : 1) * (w.burnt ? 0.15 : 1);   // a popped tyre still drives, at half power
           w.torque += t;
-          c.wheelHalves[wi].torque -= t * WHEELIE_REACTION * (c.tractor ? 0.5 : 1);   // reaction on the chassis (the half that wheel is on): this is what lifts the nose, so only part of it is applied
+          if (!(c.parked > RECOVER.parked)) c.wheelHalves[wi].torque -= t * WHEELIE_REACTION * (c.tractor ? 0.5 : 1);   // reaction on the chassis (the half that wheel is on): this is what lifts the nose, so only part of it is applied
         }
       }
     } else {
       for (const w of c.wheels) Body.setAngularVelocity(w, w.angularVelocity * (1 - TUNE.brake));   // idle rolling resistance (0 = free-rolling)
     }
+    if (state === 'playing' && !airborne && !c.glue && !c.flier) stepRecovery(c, dir); else { c.tilt = 0; if (c.airTime > 400) c.parked = 0; }   // help it down out of a wheelie
     if (c.glue && state === 'playing') {                                // glue tyres: a wheel touching anything is pulled hard into it, so the car clings to walls and ceilings
       let tx = 0, ty = 0;
       const k = c.glueRound ? glueStrength() : 1;                        // the round's sticky tyres slowly lose their grip after 20 seconds (a flag's sticky bonus does not: it only lasts 10)
@@ -2354,9 +2381,9 @@ function aiThink(c, opp, lv, now) {
     const err = a + 6 * c.body.angularVelocity;
     return TUNE.air === 0 || Math.abs(err) < 0.12 ? 0 : -Math.sign(err) * Math.sign(TUNE.air);
   }
+  if (Math.abs(c.tilt || 0) > 1.2) return -Math.sign(c.tilt);                 // standing on its end: the opposite key brings it down
   if (Math.cos(a) < 0.25) return Math.sin(now / 260) > 0 ? 1 : -1;          // upside down or on its side: rock back and forth to try to flip over
-  const xs = c.wheels.map(w => w.position).sort((p, q) => p.x - q.x);
-  if (Math.abs(wrapAngle(a - Math.atan2(xs[xs.length - 1].y - xs[0].y, xs[xs.length - 1].x - xs[0].x))) > 0.5) return 0;   // a wheelie or nose dive is building: ease off
+  if (Math.abs(c.tilt || 0) > 0.5) return 0;                                   // a wheelie or nose dive is building: ease off
   let tx = om.x;                                                               // aim for the other car, or a power-up that is close
   if (lv.pickups) { let best = 260; for (const p of L.pickups) if (!p.taken && Math.abs(p.x - cm.x) < best && Math.abs(p.y - cm.y) < 140) { best = Math.abs(p.x - cm.x); tx = p.x; } }
   const sd = Math.sign(tx - cm.x) || 1;
