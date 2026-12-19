@@ -203,7 +203,7 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
 <script>
-const VERSION = 54;                                 // bump by one with every change to the game
+const VERSION = 55;                                 // bump by one with every change to the game
 let look = 'new';                                   // 'new' (improved) or 'snazzy'; the classic look is its own page
 try { if (localStorage.getItem('carGameLook') === 'snazzy') look = 'snazzy'; } catch (e) { }
 const snazzy = () => look === 'snazzy';
@@ -272,7 +272,7 @@ const WIDE_WX = 52;   // the wide wheelbase (about once every 8 rounds): wheels 
 // ease = no key held, firm = the opposite key held; from/full = the tilt (radians) where it starts and reaches full strength;
 // parked = how long (ms) a car may stand on its end with the same key held before it is tipped back down anyway.
 const RECOVER = { ease: 0.6, firm: 1.1, from: 0.2, full: 0.6, max: 2, damp: 9, parked: 700 };
-const WHEELIE_REACTION = 0.8;   // how much of the drive torque is pushed back on the chassis (1 = full, wheelies easily; lower = fewer wheelies)
+const WHEELIE_REACTION = 0.6;   // how much of the drive torque is pushed back on the chassis (1 = full, wheelies easily; lower = fewer wheelies)
 const GLUE = { pull: 9, align: 6, damp: 90, reach: 45, fadeAfter: 20000, fadeOver: 30000, min: 0.2 };       // glue tyres: how hard a wheel on any surface is pulled into it (x gravity), enough to cling to walls and ceilings
 const FLY = { hover: 0.62, thrust: 1.5, maxSpeed: 11, drag: 0.996, ceiling: 100, level: 0.012, pitch: 0.5 };   // flying cars: share of gravity cancelled, thrust (x gravity) along the nose, top speed (px per step), air drag, soft ceiling (px from the top), how fast the car swings to its pitch, and the nose-up pitch (radians) while a key is held
 // The rain rounds (things falling from the sky) are only taken 3 times in 10 when they come up, because they get boring quickly.
